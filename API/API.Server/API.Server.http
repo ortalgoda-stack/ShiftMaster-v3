@@ -6,7 +6,7 @@ Accept: application/json
 
 ###
 
-### 2. הרשמת משתמש חדש (POST register)
+### 2. הרשמת משתמש חדש תקין (POST register)
 POST {{API.Server_HostAddress}}/api/user/register
 Content-Type: application/json
 
@@ -36,3 +36,17 @@ Content-Type: application/json
 ### 4. מחיקת משתמש - העברה למצב לא פעיל (DELETE)
 DELETE {{API.Server_HostAddress}}/api/user/1
 Accept: application/json
+
+###
+
+### 5. הרשמה עם נתונים לא תקינים - מצפים לקוד 400 ולשלוש שגיאות (POST register)
+POST {{API.Server_HostAddress}}/api/user/register
+Content-Type: application/json
+
+{
+  "username": "a",
+  "email": "not-an-email",
+  "password": "123",
+  "fullName": "בדיקת שגיאה",
+  "roleId": 2
+}

@@ -1,6 +1,5 @@
 ﻿@page "/register"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
-@using System.Net.Mail
 @using Model
 @inject HttpClient Http
 @inject NavigationManager Navigation
@@ -36,7 +35,7 @@
             <p class="small mb-0" style="color: #908fa0;">מלאו את הפרטים ליצירת חשבון במערכת ShiftMaster</p>
         </div>
 
-        <!-- בחירת תפקיד במערכת (כמו בעיצוב של Stitch) -->
+        <!-- בחירת תפקיד במערכת -->
         <div class="mb-4 text-end">
             <label class="form-label small fw-semibold mb-2" style="color: #dfe2ef;">תפקיד במערכת</label>
             <div class="row g-2">
@@ -190,6 +189,7 @@
     {
         errorMessage = null;
 
+        // בדיקות קלט, לפני שפונים לשרת
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(email) ||
             string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(confirmPassword))
         {
@@ -197,12 +197,24 @@
             return;
         }
 
-        if (!MailAddress.TryCreate(email.Trim(), out _))
+        // נוסף בגרסה 11: בדיקת תקינות בעזרת המחלקה המשותפת שב-Model
+        // בודקים שדה אחרי שדה ומציגים את השגיאה הראשונה שנמצאה
+        string error = UserValidator.ValidateUsername(username);
+        if (error == "")
         {
-            errorMessage = "כתובת האימייל לא תקינה.";
+            error = UserValidator.ValidateEmail(email);
+        }
+        if (error == "")
+        {
+            error = UserValidator.ValidatePassword(password);
+        }
+        if (error != "")
+        {
+            errorMessage = error;
             return;
         }
 
+        // אימות הסיסמה שייך רק לטופס, ולכן נשאר בדף
         if (password != confirmPassword)
         {
             errorMessage = "הסיסמה ואימות הסיסמה לא זהים.";

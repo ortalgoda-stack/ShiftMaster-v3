@@ -1,5 +1,5 @@
 ﻿using System;
-using System;
+using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using DAL;
@@ -39,10 +39,20 @@ namespace API.Server.Controllers
         [HttpPost("register")]
         public async Task<IActionResult> Register([FromBody] User user)
         {
-            if (user == null || string.IsNullOrWhiteSpace(user.Email) || string.IsNullOrWhiteSpace(user.Password))
+            if (user == null)
             {
-                Console.WriteLine("[Register] Failed, missing email or password");
+                Console.WriteLine("[Register] Failed, missing user data");
                 return BadRequest(new { message = "נתוני הרשמה אינם תקינים" });
+            }
+
+            // נוסף בגרסה 11: בדיקת תקינות גם בשרת
+            // הדף כבר בודק, אבל אפשר לשלוח בקשה ל-API גם בלי הדף
+            List<string> errors = UserValidator.Validate(user);
+            if (errors.Count > 0)
+            {
+                Console.WriteLine($"[Register] Failed, invalid data: {user.Username}");
+                // קוד 400: בקשה שגויה. התשובה כוללת את רשימת השגיאות
+                return BadRequest(errors);
             }
 
             try
