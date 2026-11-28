@@ -33,12 +33,32 @@ namespace DAL
 
             using (var conn = new MySqlConnection(builder.ConnectionString))
             {
+                Console.WriteLine("[DB] Connecting to the MySQL server...");
                 conn.Open();
+                Console.WriteLine("[DB] Connected to the server");
+
+                // בדיקה האם מסד הנתונים כבר קיים בשרת לפני פקודת היצירה
+                string existsSql = "SELECT COUNT(*) FROM INFORMATION_SCHEMA.SCHEMATA WHERE SCHEMA_NAME = @Name;";
+                long existingDb = 0;
+                using (var existsCmd = new MySqlCommand(existsSql, conn))
+                {
+                    existsCmd.Parameters.AddWithValue("@Name", dbName);
+                    existingDb = Convert.ToInt64(existsCmd.ExecuteScalar() ?? 0);
+                }
 
                 // 1. יצירת מסד הנתונים אם אינו קיים
                 using (var cmd = new MySqlCommand($"CREATE DATABASE IF NOT EXISTS `{dbName}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;", conn))
                 {
                     cmd.ExecuteNonQuery();
+                }
+
+                if (existingDb > 0)
+                {
+                    Console.WriteLine($"[DB] Database {dbName} already exists");
+                }
+                else
+                {
+                    Console.WriteLine($"[DB] Created new database: {dbName}");
                 }
 
                 // 2. מעבר לעבודה מול מסד הנתונים החדש
@@ -104,10 +124,7 @@ namespace DAL
                         AssignedAt DATETIME DEFAULT CURRENT_TIMESTAMP,
                         FOREIGN KEY (ShiftId) REFERENCES Shifts(Id),
                         FOREIGN KEY (UserId) REFERENCES Users(Id)
-                    );",
-
-                    // הוספת שלושה תפקידים למערכת: 1=מנהל מערכת, 2=עובד, 3=מנהל משמרת
-                    @"INSERT IGNORE INTO Roles (Id, RoleName) VALUES (1, 'Admin'), (2, 'Employee'), (3, 'ShiftManager');"
+                    );"
                 };
 
                 foreach (var query in createTablesQueries)
@@ -117,8 +134,28 @@ namespace DAL
                         cmd.ExecuteNonQuery();
                     }
                 }
+                Console.WriteLine("[DB] All six tables are ready");
 
-                // 4. הוספת שלושה משתמשים התחלתיים (אחד לכל תפקיד) עם סיסמאות מגובבות
+                // 4. הוספת שלושה תפקידים למערכת: 1=מנהל מערכת, 2=עובד, 3=מנהל משמרת
+                using (var checkRolesCmd = new MySqlCommand("SELECT COUNT(*) FROM Roles;", conn))
+                {
+                    long rolesCount = Convert.ToInt64(checkRolesCmd.ExecuteScalar() ?? 0);
+                    if (rolesCount == 0)
+                    {
+                        string insertRolesQuery = "INSERT INTO Roles (Id, RoleName) VALUES (1, 'Admin'), (2, 'Employee'), (3, 'ShiftManager');";
+                        using (var roleCmd = new MySqlCommand(insertRolesQuery, conn))
+                        {
+                            roleCmd.ExecuteNonQuery();
+                        }
+                        Console.WriteLine("[DB] Added the three roles: Admin, Employee, ShiftManager");
+                    }
+                    else
+                    {
+                        Console.WriteLine("[DB] Roles table already filled");
+                    }
+                }
+
+                // 5. הוספת שלושה משתמשים התחלתיים (אחד לכל תפקיד) עם סיסמאות מגובבות
                 using (var checkCmd = new MySqlCommand("SELECT COUNT(*) FROM Users;", conn))
                 {
                     long userCount = Convert.ToInt64(checkCmd.ExecuteScalar() ?? 0);
@@ -160,8 +197,16 @@ namespace DAL
                             managerCmd.Parameters.AddWithValue("@RoleName", "ShiftManager");
                             managerCmd.ExecuteNonQuery();
                         }
+
+                        Console.WriteLine("[DB] Seed users added");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[DB] Users table already has {userCount} users, no seed users added");
                     }
                 }
+
+                Console.WriteLine("[DB] Initialization finished, the server is ready for requests");
             }
         }
     }

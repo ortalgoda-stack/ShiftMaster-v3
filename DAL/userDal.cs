@@ -45,6 +45,8 @@ namespace DAL
                     }
                 }
             }
+
+            Console.WriteLine($"[Users] Read {users.Count} users");
             return users;
         }
 
@@ -89,18 +91,27 @@ namespace DAL
             {
                 await conn.OpenAsync();
                 string query = @"INSERT INTO users (Username, FullName, Email, Password, RoleId, IsActive) 
-                                 VALUES (@Username, @FullName, @Email, @Password, @RoleId, 1)";
+                                 VALUES (@Username, @FullName, @Email, @Password, @RoleId, 1);
+                                 SELECT LAST_INSERT_ID();";
 
                 using (MySqlCommand cmd = new MySqlCommand(query, conn))
                 {
+                    int roleId = user.RoleId > 0 ? user.RoleId : 2;
                     cmd.Parameters.AddWithValue("@Username", user.Username);
                     cmd.Parameters.AddWithValue("@FullName", user.FullName);
                     cmd.Parameters.AddWithValue("@Email", user.Email);
                     cmd.Parameters.AddWithValue("@Password", BCrypt.Net.BCrypt.HashPassword(user.Password));
-                    cmd.Parameters.AddWithValue("@RoleId", user.RoleId > 0 ? user.RoleId : 1);
+                    cmd.Parameters.AddWithValue("@RoleId", roleId);
 
-                    int rows = await cmd.ExecuteNonQueryAsync();
-                    return rows > 0;
+                    int newId = Convert.ToInt32(await cmd.ExecuteScalarAsync() ?? 0);
+                    if (newId > 0)
+                    {
+                        user.Id = newId;
+                        string displayName = !string.IsNullOrWhiteSpace(user.Username) ? user.Username : user.Email;
+                        Console.WriteLine($"[Register] New user added: {displayName} (id {user.Id}, roleId {roleId})");
+                        return true;
+                    }
+                    return false;
                 }
             }
         }
@@ -117,7 +128,17 @@ namespace DAL
                 {
                     cmd.Parameters.AddWithValue("@Password", BCrypt.Net.BCrypt.HashPassword(newPassword));
                     cmd.Parameters.AddWithValue("@Id", userId);
-                    return await cmd.ExecuteNonQueryAsync() > 0;
+                    bool updated = await cmd.ExecuteNonQueryAsync() > 0;
+
+                    if (updated)
+                    {
+                        Console.WriteLine($"[Users] Password of user {userId} updated");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[Users] Password update failed: no user with id {userId}");
+                    }
+                    return updated;
                 }
             }
         }
@@ -139,29 +160,37 @@ namespace DAL
 
                     using (var reader = await cmd.ExecuteReaderAsync())
                     {
-                        if (await reader.ReadAsync())
+                        if (!await reader.ReadAsync())
                         {
-                            string storedHash = reader["Password"] != DBNull.Value ? reader["Password"].ToString()! : "";
-
-                            // בדיקת הסיסמה שהוקלדה מול הגיבוב השמור בטבלה
-                            if (!string.IsNullOrEmpty(storedHash) && BCrypt.Net.BCrypt.Verify(password, storedHash))
-                            {
-                                return new User
-                                {
-                                    Id = Convert.ToInt32(reader["Id"]),
-                                    Username = reader["Username"] != DBNull.Value ? reader["Username"].ToString()! : "",
-                                    FullName = reader["FullName"] != DBNull.Value ? reader["FullName"].ToString()! : "",
-                                    Email = reader["Email"] != DBNull.Value ? reader["Email"].ToString()! : "",
-                                    Password = storedHash,
-                                    RoleId = reader["RoleId"] != DBNull.Value ? Convert.ToInt32(reader["RoleId"]) : 1,
-                                    IsActive = Convert.ToBoolean(reader["IsActive"])
-                                };
-                            }
+                            Console.WriteLine($"[Login] Failed, username/email not found: {identifier}");
+                            return null;
                         }
+
+                        string storedHash = reader["Password"] != DBNull.Value ? reader["Password"].ToString()! : "";
+                        string username = reader["Username"] != DBNull.Value ? reader["Username"].ToString()! : identifier;
+                        int roleId = reader["RoleId"] != DBNull.Value ? Convert.ToInt32(reader["RoleId"]) : 1;
+
+                        // בדיקת הסיסמה שהוקלדה מול הגיבוב השמור בטבלה
+                        if (!string.IsNullOrEmpty(storedHash) && BCrypt.Net.BCrypt.Verify(password, storedHash))
+                        {
+                            Console.WriteLine($"[Login] Success: {username} (roleId {roleId})");
+                            return new User
+                            {
+                                Id = Convert.ToInt32(reader["Id"]),
+                                Username = username,
+                                FullName = reader["FullName"] != DBNull.Value ? reader["FullName"].ToString()! : "",
+                                Email = reader["Email"] != DBNull.Value ? reader["Email"].ToString()! : "",
+                                Password = storedHash,
+                                RoleId = roleId,
+                                IsActive = Convert.ToBoolean(reader["IsActive"])
+                            };
+                        }
+
+                        Console.WriteLine($"[Login] Failed, wrong password: {username}");
+                        return null;
                     }
                 }
             }
-            return null;
         }
 
         // 5. מחיקה רכה
@@ -175,7 +204,17 @@ namespace DAL
                 using (MySqlCommand cmd = new MySqlCommand(query, conn))
                 {
                     cmd.Parameters.AddWithValue("@Id", id);
-                    return await cmd.ExecuteNonQueryAsync() > 0;
+                    bool deleted = await cmd.ExecuteNonQueryAsync() > 0;
+
+                    if (deleted)
+                    {
+                        Console.WriteLine($"[Users] User {id} deleted");
+                    }
+                    else
+                    {
+                        Console.WriteLine($"[Users] Delete failed: no user with id {id}");
+                    }
+                    return deleted;
                 }
             }
         }

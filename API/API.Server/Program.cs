@@ -1,3 +1,4 @@
+using System;
 using DAL;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -18,10 +19,18 @@ builder.Services.AddCors(options =>
     });
 });
 
-// שליפת מחרוזת החיבור ואתחול בסיס הנתונים
+// שליפת מחרוזת החיבור ואתחול בסיס הנתונים עם טיפול בשגיאות חיבור
 string connStr = builder.Configuration.GetConnectionString("DefaultConnection")!;
-var dbInitializer = new DatabaseInitializer(connStr);
-dbInitializer.Initialize();
+try
+{
+    var dbInitializer = new DatabaseInitializer(connStr);
+    dbInitializer.Initialize();
+}
+catch (Exception ex)
+{
+    Console.WriteLine($"[DB] Database connection failed: {ex.Message}");
+    throw;
+}
 
 // רישום שכבת ה-DAL להזרקה (Dependency Injection)
 builder.Services.AddScoped<userDal>(sp => new userDal(connStr));

@@ -1,4 +1,5 @@
 ﻿using System;
+using System;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using DAL;
@@ -40,14 +41,22 @@ namespace API.Server.Controllers
         {
             if (user == null || string.IsNullOrWhiteSpace(user.Email) || string.IsNullOrWhiteSpace(user.Password))
             {
+                Console.WriteLine("[Register] Failed, missing email or password");
                 return BadRequest(new { message = "נתוני הרשמה אינם תקינים" });
             }
 
             try
             {
+                if (!string.IsNullOrWhiteSpace(user.Username) && await _userDal.IsUsernameExistsAsync(user.Username))
+                {
+                    Console.WriteLine($"[Register] Failed, username taken: {user.Username}");
+                    return BadRequest(new { message = "שם המשתמש כבר קיים במערכת" });
+                }
+
                 bool exists = await _userDal.IsEmailExistsAsync(user.Email);
                 if (exists)
                 {
+                    Console.WriteLine($"[Register] Failed, email taken: {user.Email}");
                     return BadRequest(new { message = "כתובת האימייל כבר קיימת במערכת" });
                 }
 
