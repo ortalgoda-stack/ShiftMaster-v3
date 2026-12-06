@@ -1,0 +1,719 @@
+﻿@page "/superadmin"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Net.Http.Json
+@using System.Text.Json
+@using API.Client.Services
+@using Model
+@inject UserSession Session
+@inject NavigationManager Navigation
+@inject HttpClient Http
+
+@if (isAuthorized)
+{
+    <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
+        <div class="sm-glow-blob-1"></div>
+        <div class="sm-glow-blob-2"></div>
+
+        <div class="container-fluid position-relative" style="max-width: 1320px; z-index: 2;">
+
+            @* באנר פיקוד ראשי *@
+            <section class="sm-dark-panel mb-4">
+                <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-4">
+                    <div>
+                        <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                            <span class="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2"
+                                  style="background-color: rgba(192, 193, 255, 0.16); color: #c0c1ff; border: 1px solid rgba(192, 193, 255, 0.4);">
+                                <span class="material-symbols-outlined fs-6">admin_panel_settings</span>
+                                <span>מנהלת מערכת ראשית (SuperAdmin)</span>
+                            </span>
+                            <span class="small" style="color: #908fa0;">שלום, @(Session.Username ?? "מנהלת מערכת") 👋</span>
+                        </div>
+                        <h1 class="fw-bold text-white mb-2">מרכז פיקוד ShiftMaster</h1>
+                        <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
+                            שליטה מרכזית בכל מקומות העבודה (סניפים), קודי הצטרפות, הקמת מנהלי עבודה ואישור משתמשים במערכת.
+                        </p>
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="sm-btn-dark-secondary" @onclick="LoadAllDataAsync" disabled="@isLoading">
+                            <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">refresh</span>
+                            <span>רענן נתונים</span>
+                        </button>
+                    </div>
+                </div>
+            </section>
+
+            @if (!string.IsNullOrEmpty(statusMessage))
+            {
+                <div class="alert @(isError ? "alert-danger" : "alert-success") d-flex justify-content-between align-items-center rounded-4 mb-4">
+                    <span>@statusMessage</span>
+                    <button type="button" class="btn-close" @onclick="() => statusMessage = null"></button>
+                </div>
+            }
+
+            @* 4 כרטיסי סיכום מערכתיים *@
+            <section class="row g-3 mb-4">
+                <div class="col-6 col-md-3">
+                    <div class="sm-dark-card d-flex flex-column justify-content-between">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <div class="small" style="color: #c7c4d7;">סניפים פעילים</div>
+                                <div class="fs-2 fw-bold my-1" style="color: #4cd7f6;">@allBranches.Count(b => b.IsActive) / @allBranches.Count</div>
+                            </div>
+                            <div class="rounded-3 p-2" style="background-color: rgba(0, 158, 185, 0.2); color: #4cd7f6;">
+                                <span class="material-symbols-outlined fs-3">store</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <div class="sm-dark-card d-flex flex-column justify-content-between">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <div class="small" style="color: #c7c4d7;">מנהלי עבודה</div>
+                                <div class="fs-2 fw-bold text-white my-1">@allUsers.Count(u => u.RoleId == 1)</div>
+                            </div>
+                            <div class="rounded-3 p-2" style="background-color: rgba(128, 131, 255, 0.2); color: #c0c1ff;">
+                                <span class="material-symbols-outlined fs-3">manage_accounts</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <div class="sm-dark-card d-flex flex-column justify-content-between">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <div class="small" style="color: #c7c4d7;">סה״כ משתמשים</div>
+                                <div class="fs-2 fw-bold text-white my-1">@allUsers.Count</div>
+                            </div>
+                            <div class="rounded-3 p-2" style="background-color: #262a34; color: #dfe2ef;">
+                                <span class="material-symbols-outlined fs-3">groups</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="col-6 col-md-3">
+                    <div class="sm-dark-card d-flex flex-column justify-content-between">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <div class="small" style="color: #c7c4d7;">ממתינים לאישור</div>
+                                <div class="fs-2 fw-bold my-1" style="color: @(allUsers.Any(u => !u.IsActive) ? "#ffb4ab" : "#6ee7b7");">
+                                    @allUsers.Count(u => !u.IsActive)
+                                </div>
+                            </div>
+                            <div class="rounded-3 p-2" style="background-color: rgba(147, 0, 10, 0.35); color: #ffb4ab;">
+                                <span class="material-symbols-outlined fs-3">person_add</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            @* אזור 1: ניהול סניפים ומנהלי עבודה *@
+            <section class="sm-dark-panel mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                    <div>
+                        <h4 class="fw-bold text-white mb-0">מקומות עבודה וסניפים במערכת</h4>
+                        <small style="color: #908fa0;">הקמת סניפים חדשים, יצירת מנהל עבודה לכל סניף והפעלה/השבתה</small>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <button type="button" class="sm-btn-dark-secondary py-2 px-3 small" @onclick="ToggleNewManagerForm">
+                            <span class="material-symbols-outlined fs-5" style="color: #c0c1ff;">@(showNewManagerForm ? "close" : "person_add")</span>
+                            <span>@(showNewManagerForm ? "סגור טופס מנהל" : "יצירת מנהל עבודה")</span>
+                        </button>
+                        <button type="button" class="sm-btn-glow py-2 px-3 small" @onclick="ToggleNewBranchForm">
+                            <span class="material-symbols-outlined fs-5">@(showNewBranchForm ? "close" : "add_business")</span>
+                            <span>@(showNewBranchForm ? "סגור טופס סניף" : "הקמת סניף חדש")</span>
+                        </button>
+                    </div>
+                </div>
+
+                @* טופס הקמת סניף חדש *@
+                @if (showNewBranchForm)
+                {
+                    <div class="p-3 rounded-4 mb-4" style="background-color: #141720; border: 1px solid rgba(76, 215, 246, 0.3);">
+                        <h6 class="fw-bold mb-3" style="color: #4cd7f6;">הוספת מקום עבודה חדש</h6>
+                        <div class="row g-3 align-items-end">
+                            <div class="col-md-4">
+                                <label class="form-label small" style="color: #c7c4d7;">שם מקום העבודה / סניף *</label>
+                                <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="לדוגמה: סניף הרצליה פיתוח" @bind="newBranchName" />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small" style="color: #c7c4d7;">עיר / כתובת</label>
+                                <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="לדוגמה: הרצליה" @bind="newBranchLocation" />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small" style="color: #c7c4d7;">קוד הצטרפות (JoinCode) *</label>
+                                <div class="input-group">
+                                    <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="HERZ2026" @bind="newBranchJoinCode" />
+                                    <button type="button" class="btn btn-outline-info" title="צור קוד אקראי" @onclick="GenerateRandomJoinCode">🎲</button>
+                                </div>
+                            </div>
+                            <div class="col-md-2">
+                                <button type="button" class="sm-btn-glow w-100 justify-content-center py-2" disabled="@isSaving" @onclick="CreateBranchAsync">
+                                    <span>@(isSaving ? "שומר..." : "צור סניף")</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                @* טופס יצירת מנהל עבודה למקום עבודה *@
+                @if (showNewManagerForm)
+                {
+                    <div class="p-3 p-md-4 rounded-4 mb-4" style="background-color: #141720; border: 1px solid rgba(192, 193, 255, 0.35);">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <div>
+                                <h6 class="fw-bold mb-0" style="color: #c0c1ff;">יצירת מנהל עבודה חדש ושיוך לסניף</h6>
+                                <small style="color: #908fa0;">המשתמש ייווצר עם הרשאת מנהל עבודה (Admin) ויופעל אוטומטית לכניסה מיידית</small>
+                            </div>
+                        </div>
+
+                        <div class="row g-3 align-items-end">
+                            <div class="col-md-4">
+                                <label class="form-label small" style="color: #c7c4d7;">מקום עבודה / סניף *</label>
+                                <select class="form-select bg-dark text-white border-secondary" @bind="newManagerBranchId">
+                                    <option value="0">-- בחרי סניף --</option>
+                                    @foreach (var b in allBranches)
+                                    {
+                                        <option value="@b.Id">@b.Name (@b.JoinCode)</option>
+                                    }
+                                </select>
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" style="color: #c7c4d7;">שם מלא של המנהל *</label>
+                                <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="לדוגמה: דניאל כהן" @bind="newManagerFullName" />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" style="color: #c7c4d7;">שם משתמש (באנגלית, 3-20 תווים) *</label>
+                                <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="daniel_mgr" @bind="newManagerUsername" />
+                            </div>
+                            <div class="col-md-5">
+                                <label class="form-label small" style="color: #c7c4d7;">כתובת אימייל *</label>
+                                <input type="email" class="form-control bg-dark text-white border-secondary" placeholder="daniel@shiftmaster.local" @bind="newManagerEmail" />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small" style="color: #c7c4d7;">סיסמה (לפחות 8 תווים, אות וספרה) *</label>
+                                <input type="text" class="form-control bg-dark text-white border-secondary" placeholder="Manager123" @bind="newManagerPassword" />
+                            </div>
+                            <div class="col-md-3">
+                                <button type="button" class="sm-btn-glow w-100 justify-content-center py-2" disabled="@isSaving" @onclick="CreateBranchManagerAsync">
+                                    <span class="material-symbols-outlined fs-5">person_add</span>
+                                    <span>@(isSaving ? "יוצר מנהל..." : "צור מנהל עבודה")</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                }
+
+                <div class="table-responsive">
+                    <table class="sm-dark-table">
+                        <thead>
+                            <tr>
+                                <th>#</th>
+                                <th>שם מקום העבודה</th>
+                                <th>מיקום</th>
+                                <th>קוד הצטרפות</th>
+                                <th>מנהלי עבודה</th>
+                                <th>סה״כ צוות</th>
+                                <th>סטטוס</th>
+                                <th class="text-start">ניהול</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var branch in allBranches)
+                            {
+                                var branchUsers = allUsers.Where(u => u.BranchId == branch.Id).ToList();
+                                var managers = branchUsers
+                                    .Where(u => u.RoleId == 1)
+                                    .Select(u => string.IsNullOrWhiteSpace(u.FullName) ? u.Username : u.FullName)
+                                    .ToList();
+
+                                <tr>
+                                    <td style="color: #908fa0;">@branch.Id</td>
+                                    <td class="fw-bold text-white">@branch.Name</td>
+                                    <td style="color: #c7c4d7;">@(string.IsNullOrWhiteSpace(branch.Location) ? "—" : branch.Location)</td>
+                                    <td>
+                                        <code class="px-2 py-1 rounded" style="background-color: #141720; color: #4cd7f6; border: 1px solid rgba(76, 215, 246, 0.25);">
+                                            @branch.JoinCode
+                                        </code>
+                                    </td>
+                                    <td>
+                                        @if (managers.Count == 0)
+                                        {
+                                            <div class="d-flex align-items-center gap-2">
+                                                <span class="small" style="color: #ffb4ab;">לא מונה מנהל</span>
+                                                <button type="button"
+                                                        class="btn btn-outline-info btn-sm py-0 px-2"
+                                                        @onclick="() => OpenCreateManagerForBranch(branch.Id)">
+                                                    + מנהל עבודה
+                                                </button>
+                                            </div>
+                                        }
+                                        else
+                                        {
+                                            <span class="small text-white">@string.Join(", ", managers)</span>
+                                        }
+                                    </td>
+                                    <td class="text-white fw-semibold">@branchUsers.Count</td>
+                                    <td>
+                                        @if (branch.IsActive)
+                                        {
+                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge rounded-pill px-3 py-1" style="background-color: #262a34; color: #908fa0;">● מושבת</span>
+                                        }
+                                    </td>
+                                    <td class="text-start">
+                                        <button type="button"
+                                                class="sm-btn-dark-secondary py-1 px-3 small"
+                                                @onclick="() => ToggleBranchStatusAsync(branch)">
+                                            @(branch.IsActive ? "השבת סניף" : "הפעל סניף")
+                                        </button>
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            @* אזור 2: ניהול משתמשים ומנהלי עבודה חוצה-סניפים *@
+            <section class="sm-dark-panel">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+                    <div>
+                        <h4 class="fw-bold text-white mb-0">מינוי מנהלי עבודה ואישור משתמשים</h4>
+                        <small style="color: #908fa0;">שיוך עובדים ומנהלים לסניפים ועדכון רמות הרשאה</small>
+                    </div>
+                    <div class="d-flex flex-wrap gap-2">
+                        <select class="form-select form-select-sm bg-dark text-white border-secondary" style="width: auto;" @bind="filterBranchId">
+                            <option value="0">כל הסניפים</option>
+                            @foreach (var b in allBranches)
+                            {
+                                <option value="@b.Id">@b.Name</option>
+                            }
+                        </select>
+                        <select class="form-select form-select-sm bg-dark text-white border-secondary" style="width: auto;" @bind="filterStatus">
+                            <option value="all">כל המשתמשים</option>
+                            <option value="pending">ממתינים לאישור בלבד</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="table-responsive">
+                    <table class="sm-dark-table">
+                        <thead>
+                            <tr>
+                                <th>שם מלא</th>
+                                <th>אימייל</th>
+                                <th>סניף משויך</th>
+                                <th>תפקיד והרשאה</th>
+                                <th>סטטוס</th>
+                                <th class="text-start">פעולות</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var user in FilteredSystemUsers)
+                            {
+                                <tr>
+                                    <td>
+                                        <div class="fw-bold text-white">@(string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName)</div>
+                                        <small style="color: #908fa0;">@@@user.Username</small>
+                                    </td>
+                                    <td class="small" style="color: #c7c4d7;">@user.Email</td>
+                                    <td>
+                                        <select class="form-select form-select-sm bg-dark text-white border-secondary"
+                                                value="@user.BranchId"
+                                                @onchange="@(e => ChangeUserBranchAsync(user, int.TryParse(e.Value?.ToString(), out var bId) ? bId : 1))">
+                                            @foreach (var b in allBranches)
+                                            {
+                                                <option value="@b.Id">@b.Name</option>
+                                            }
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <select class="form-select form-select-sm bg-dark text-white border-secondary"
+                                                value="@user.RoleId"
+                                                @onchange="@(e => ChangeUserRoleAsync(user, int.TryParse(e.Value?.ToString(), out var rId) ? rId : 2))">
+                                            <option value="2">עובד / נציג</option>
+                                            <option value="3">מנהל משמרת</option>
+                                            <option value="1">מנהל עבודה (Admin)</option>
+                                            <option value="4">מנהלת מערכת (SuperAdmin)</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        @if (user.IsActive)
+                                        {
+                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab;">● ממתין לאישור</span>
+                                        }
+                                    </td>
+                                    <td class="text-start">
+                                        @if (!user.IsActive)
+                                        {
+                                            <button type="button" class="sm-btn-glow py-1 px-3 small" @onclick="() => ActivateUserAsync(user)">
+                                                ✓ אשר והפעל
+                                            </button>
+                                        }
+                                        else if (user.Id != Session.UserId)
+                                        {
+                                            <button type="button" class="sm-btn-dark-secondary py-1 px-3 small" @onclick="() => DeactivateUserAsync(user)">
+                                                השבת
+                                            </button>
+                                        }
+                                    </td>
+                                </tr>
+                            }
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+        </div>
+    </div>
+}
+
+@code {
+    private bool isAuthorized = false;
+    private bool isLoading = true;
+    private bool isSaving = false;
+    private bool showNewBranchForm = false;
+    private bool showNewManagerForm = false;
+    private bool isError = false;
+    private string? statusMessage;
+
+    private List<Branch> allBranches = new();
+    private List<User> allUsers = new();
+
+    // שדות טופס סניף חדש
+    private string newBranchName = string.Empty;
+    private string newBranchLocation = string.Empty;
+    private string newBranchJoinCode = string.Empty;
+
+    // שדות טופס מנהל עבודה חדש
+    private int newManagerBranchId = 0;
+    private string newManagerFullName = string.Empty;
+    private string newManagerUsername = string.Empty;
+    private string newManagerEmail = string.Empty;
+    private string newManagerPassword = string.Empty;
+
+    private int filterBranchId = 0;
+    private string filterStatus = "all";
+
+    private IEnumerable<User> FilteredSystemUsers => allUsers
+        .Where(u => filterBranchId == 0 || u.BranchId == filterBranchId)
+        .Where(u => filterStatus == "all" || !u.IsActive);
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+
+        if (Session.RoleId != 4)
+        {
+            Navigation.NavigateTo("/access-denied");
+            return;
+        }
+
+        isAuthorized = true;
+        await LoadAllDataAsync();
+    }
+
+    private async Task LoadAllDataAsync()
+    {
+        isLoading = true;
+        try
+        {
+            allBranches = await Http.GetFromJsonAsync<List<Branch>>("api/Branch/all") ?? new();
+            allUsers = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאה בטעינת נתוני המערכת: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void ToggleNewBranchForm()
+    {
+        showNewBranchForm = !showNewBranchForm;
+        if (showNewBranchForm) showNewManagerForm = false;
+    }
+
+    private void ToggleNewManagerForm()
+    {
+        showNewManagerForm = !showNewManagerForm;
+        if (showNewManagerForm)
+        {
+            showNewBranchForm = false;
+            if (newManagerBranchId == 0 && allBranches.Count > 0)
+            {
+                newManagerBranchId = allBranches[0].Id;
+            }
+        }
+    }
+
+    private void OpenCreateManagerForBranch(int branchId)
+    {
+        newManagerBranchId = branchId;
+        showNewBranchForm = false;
+        showNewManagerForm = true;
+    }
+
+    private void GenerateRandomJoinCode()
+    {
+        newBranchJoinCode = $"SM{Random.Shared.Next(1000, 9999)}";
+    }
+
+    private async Task CreateBranchAsync()
+    {
+        statusMessage = null;
+        if (string.IsNullOrWhiteSpace(newBranchName) || string.IsNullOrWhiteSpace(newBranchJoinCode))
+        {
+            isError = true;
+            statusMessage = "חובה להזין שם סניף וקוד הצטרפות.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var payload = new Branch
+            {
+                Name = newBranchName.Trim(),
+                Location = newBranchLocation.Trim(),
+                JoinCode = newBranchJoinCode.Trim().ToUpper(),
+                IsActive = true
+            };
+
+            var response = await Http.PostAsJsonAsync("api/Branch", payload);
+            if (response.IsSuccessStatusCode)
+            {
+                var createdBranch = await response.Content.ReadFromJsonAsync<Branch>();
+                newBranchName = string.Empty;
+                newBranchLocation = string.Empty;
+                newBranchJoinCode = string.Empty;
+                showNewBranchForm = false;
+                isError = false;
+                statusMessage = "הסניף החדש הוקם בהצלחה! כעת ניתן ליצור עבורו מנהל עבודה.";
+                await LoadAllDataAsync();
+
+                if (createdBranch != null && createdBranch.Id > 0)
+                {
+                    newManagerBranchId = createdBranch.Id;
+                }
+            }
+            else
+            {
+                isError = true;
+                statusMessage = "יצירת הסניף נכשלה — ודאי שקוד ההצטרפות אינו קיים כבר.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task CreateBranchManagerAsync()
+    {
+        statusMessage = null;
+
+        if (newManagerBranchId <= 0)
+        {
+            isError = true;
+            statusMessage = "יש לבחור מקום עבודה (סניף) שאליו ישויך מנהל העבודה.";
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(newManagerFullName) ||
+            string.IsNullOrWhiteSpace(newManagerUsername) ||
+            string.IsNullOrWhiteSpace(newManagerEmail) ||
+            string.IsNullOrWhiteSpace(newManagerPassword))
+        {
+            isError = true;
+            statusMessage = "יש למלא את כל השדות ליצירת מנהל העבודה.";
+            return;
+        }
+
+        var newManager = new User
+        {
+            FullName = newManagerFullName.Trim(),
+            Username = newManagerUsername.Trim(),
+            Email = newManagerEmail.Trim(),
+            Password = newManagerPassword,
+            RoleId = 1, // מנהל עבודה (Admin)
+            BranchId = newManagerBranchId,
+            IsActive = true
+        };
+
+        var validationErrors = UserValidator.Validate(newManager);
+        if (validationErrors.Count > 0)
+        {
+            isError = true;
+            statusMessage = string.Join(" | ", validationErrors);
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            var response = await Http.PostAsJsonAsync("api/user/register", newManager);
+            if (!response.IsSuccessStatusCode)
+            {
+                isError = true;
+                string rawBody = await response.Content.ReadAsStringAsync();
+                statusMessage = ExtractErrorMessage(rawBody);
+                return;
+            }
+
+            // טעינה מחדש והפעלה מיידית של מנהל העבודה החדש כדי שיוכל להתחבר מיד
+            allUsers = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+            var createdUser = allUsers.FirstOrDefault(u =>
+                u.Email.Equals(newManager.Email, StringComparison.OrdinalIgnoreCase) ||
+                u.Username.Equals(newManager.Username, StringComparison.OrdinalIgnoreCase));
+
+            if (createdUser != null)
+            {
+                await Http.PutAsync($"api/user/{createdUser.Id}/activate", null);
+                await Http.PutAsync($"api/user/{createdUser.Id}/role/1", null);
+                await Http.PutAsync($"api/user/{createdUser.Id}/branch/{newManagerBranchId}", null);
+            }
+
+            await LoadAllDataAsync();
+
+            var branchName = allBranches.FirstOrDefault(b => b.Id == newManagerBranchId)?.Name ?? "הסניף";
+            isError = false;
+            statusMessage = $"מנהל העבודה \"{newManagerFullName.Trim()}\" נוצר בהצלחה, הופעל ושויך אל {branchName}!";
+
+            newManagerFullName = string.Empty;
+            newManagerUsername = string.Empty;
+            newManagerEmail = string.Empty;
+            newManagerPassword = string.Empty;
+            showNewManagerForm = false;
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאה ביצירת מנהל העבודה: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private string ExtractErrorMessage(string rawJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var list = doc.RootElement.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrWhiteSpace(s));
+                return string.Join(" | ", list);
+            }
+            if (doc.RootElement.TryGetProperty("message", out var msgProp))
+            {
+                return msgProp.GetString() ?? "יצירת מנהל העבודה נכשלה.";
+            }
+        }
+        catch { }
+        return "יצירת מנהל העבודה נכשלה. בדקי שהאימייל ושם המשתמש אינם קיימים כבר.";
+    }
+
+    private async Task ToggleBranchStatusAsync(Branch branch)
+    {
+        statusMessage = null;
+        var response = await Http.PutAsync($"api/Branch/{branch.Id}/toggle", null);
+        if (response.IsSuccessStatusCode)
+        {
+            branch.IsActive = !branch.IsActive;
+            isError = false;
+            statusMessage = $"סטטוס הסניף \"{branch.Name}\" עודכן.";
+        }
+        else
+        {
+            isError = true;
+            statusMessage = "עדכון סטטוס הסניף נכשל.";
+        }
+    }
+
+    private async Task ChangeUserBranchAsync(User user, int newBranchId)
+    {
+        statusMessage = null;
+        var response = await Http.PutAsync($"api/user/{user.Id}/branch/{newBranchId}", null);
+        if (response.IsSuccessStatusCode)
+        {
+            user.BranchId = newBranchId;
+            isError = false;
+            statusMessage = $"המשתמש {user.FullName} שויך לסניף החדש.";
+        }
+        else
+        {
+            isError = true;
+            statusMessage = "עדכון סניף המשתמש נכשל.";
+        }
+    }
+
+    private async Task ChangeUserRoleAsync(User user, int newRoleId)
+    {
+        statusMessage = null;
+        var response = await Http.PutAsync($"api/user/{user.Id}/role/{newRoleId}", null);
+        if (response.IsSuccessStatusCode)
+        {
+            user.RoleId = newRoleId;
+            isError = false;
+            statusMessage = $"הרשאת המשתמש {user.FullName} עודכנה בהצלחה.";
+        }
+        else
+        {
+            isError = true;
+            statusMessage = "עדכון התפקיד נכשל.";
+        }
+    }
+
+    private async Task ActivateUserAsync(User user)
+    {
+        statusMessage = null;
+        var response = await Http.PutAsync($"api/user/{user.Id}/activate", null);
+        if (response.IsSuccessStatusCode)
+        {
+            user.IsActive = true;
+            isError = false;
+            statusMessage = $"המשתמש {user.FullName} אושר והופעל!";
+        }
+    }
+
+    private async Task DeactivateUserAsync(User user)
+    {
+        statusMessage = null;
+        var response = await Http.DeleteAsync($"api/user/{user.Id}");
+        if (response.IsSuccessStatusCode)
+        {
+            user.IsActive = false;
+            isError = false;
+            statusMessage = $"המשתמש {user.FullName} הושבת.";
+        }
+    }
+}

@@ -1,9 +1,11 @@
 ﻿@page "/admin/users"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Model
 @using API.Client.Services
 @inject UserSession Session
 @inject NavigationManager Navigation
+@inject HttpClient Http
 
-@* דף ניהול משתמשים והרשאות (Admin בלבד) בעיצוב כהה ומודרני מבוסס Stitch *@
 @if (isAuthorized)
 {
     <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
@@ -20,13 +22,13 @@
                         <span>חזרה לדשבורד מנהל</span>
                     </a>
                     <span style="color: #464554;">|</span>
-                    <span style="color: #4cd7f6;">ניהול משתמשים והרשאות ארגוניות</span>
+                    <span style="color: #4cd7f6;">ניהול משתמשים, הרשאות ומחלקות</span>
                 </div>
 
                 <div class="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2"
                      style="background-color: #262a34; color: #dfe2ef;">
                     <span class="rounded-circle" style="width: 8px; height: 8px; background-color: #4cd7f6; box-shadow: 0 0 8px #4cd7f6;"></span>
-                    <span>מסד נתונים מסונכרן בזמן אמת</span>
+                    <span>@(isLoading ? "מסנכרן מול מסד הנתונים..." : "מסד נתונים מסונכרן בזמן אמת")</span>
                 </div>
             </div>
 
@@ -34,29 +36,29 @@
             <section class="sm-dark-panel mb-4">
                 <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-4">
                     <div>
-                        <h1 class="fw-bold text-white mb-2">ניהול עובדים והרשאות</h1>
+                        <h1 class="fw-bold text-white mb-2">ניהול עובדים, הרשאות ומחלקות</h1>
                         <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
-                            ניהול מצבת העובדים, הגדרת הרשאות גישה לתפקידים שונים (מנהל מערכת, מנהל משמרת, עובד) ומעקב סטטוס בזמן אמת.
+                            אישור עובדים חדשים, קידום לתפקיד מנהל משמרת, והגדרת המחלקות בהן כל עובד מוסמך לעבוד.
                         </p>
                     </div>
 
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="sm-btn-dark-secondary">
+                        <a href="/admin/departments" class="sm-btn-dark-secondary text-decoration-none">
+                            <span class="material-symbols-outlined fs-5" style="color: #c0c1ff;">domain_add</span>
+                            <span>ניהול מחלקות</span>
+                        </a>
+                        <button type="button" class="sm-btn-dark-secondary" disabled="@isLoading" @onclick="LoadUsersAsync">
                             <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">sync</span>
                             <span>סנכרון ארגוני</span>
                         </button>
-                        <button type="button" class="sm-btn-dark-secondary">
-                            <span class="material-symbols-outlined fs-5" style="color: #d0bcff;">file_download</span>
-                            <span>ייצוא (CSV)</span>
-                        </button>
-                        <button type="button" class="sm-btn-glow">
+                        <a href="/register" class="sm-btn-glow text-decoration-none">
                             <span class="material-symbols-outlined fs-5">person_add</span>
                             <span>הוספת עובד חדש</span>
-                        </button>
+                        </a>
                     </div>
                 </div>
 
-                @* שורת 5 כרטיסי סיכום KPI בסגנון Stitch *@
+                @* שורת כרטיסי סיכום KPI *@
                 <div class="row g-3 mt-3 pt-3 border-top border-secondary border-opacity-25">
                     <div class="col-6 col-md-4 col-xl">
                         <div class="rounded-4 p-3 d-flex align-items-center gap-3" style="background-color: #181b25;">
@@ -65,8 +67,8 @@
                                 <span class="material-symbols-outlined fs-4">group</span>
                             </div>
                             <div>
-                                <div class="fs-4 fw-bold text-white lh-1">24</div>
-                                <small style="color: #908fa0;">סה״כ עובדים</small>
+                                <div class="fs-4 fw-bold text-white lh-1">@allUsers.Count</div>
+                                <small style="color: #908fa0;">סה״כ רשומים</small>
                             </div>
                         </div>
                     </div>
@@ -78,11 +80,8 @@
                                 <span class="material-symbols-outlined fs-4">shield_person</span>
                             </div>
                             <div>
-                                <div class="d-flex align-items-center gap-1">
-                                    <span class="fs-4 fw-bold lh-1" style="color: #c0c1ff;">2</span>
-                                    <span class="badge" style="background-color: rgba(128, 131, 255, 0.3); color: #e1e0ff; font-size: 0.65rem;">מלאה</span>
-                                </div>
-                                <small style="color: #908fa0;">מנהלי מערכת</small>
+                                <div class="fs-4 fw-bold lh-1" style="color: #c0c1ff;">@allUsers.Count(u => u.RoleId == 1)</div>
+                                <small style="color: #908fa0;">מנהלי עבודה</small>
                             </div>
                         </div>
                     </div>
@@ -94,7 +93,7 @@
                                 <span class="material-symbols-outlined fs-4">badge</span>
                             </div>
                             <div>
-                                <div class="fs-4 fw-bold lh-1" style="color: #4cd7f6;">3</div>
+                                <div class="fs-4 fw-bold lh-1" style="color: #4cd7f6;">@allUsers.Count(u => u.RoleId == 3)</div>
                                 <small style="color: #908fa0;">מנהלי משמרת</small>
                             </div>
                         </div>
@@ -107,7 +106,7 @@
                                 <span class="material-symbols-outlined fs-4">engineering</span>
                             </div>
                             <div>
-                                <div class="fs-4 fw-bold text-white lh-1">19</div>
+                                <div class="fs-4 fw-bold text-white lh-1">@allUsers.Count(u => u.RoleId == 2)</div>
                                 <small style="color: #908fa0;">עובדים וצוות</small>
                             </div>
                         </div>
@@ -117,402 +116,506 @@
                         <div class="rounded-4 p-3 d-flex align-items-center gap-3" style="background-color: #181b25;">
                             <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
                                  style="background-color: rgba(245, 158, 11, 0.15); color: #fcd34d;">
-                                <span class="material-symbols-outlined fs-4">mark_email_unread</span>
+                                <span class="material-symbols-outlined fs-4">pending_actions</span>
                             </div>
                             <div>
-                                <div class="d-flex align-items-center gap-1">
-                                    <span class="fs-4 fw-bold lh-1" style="color: #fcd34d;">3</span>
-                                    <span class="badge" style="background-color: rgba(245, 158, 11, 0.25); color: #fde68a; font-size: 0.65rem;">חדש</span>
-                                </div>
-                                <small style="color: #908fa0;">הזמנות בהמתנה</small>
+                                <div class="fs-4 fw-bold lh-1" style="color: #fcd34d;">@allUsers.Count(u => !u.IsActive)</div>
+                                <small style="color: #908fa0;">ממתינים / לא פעילים</small>
                             </div>
                         </div>
                     </div>
                 </div>
             </section>
 
+            @if (!string.IsNullOrEmpty(statusMessage))
+            {
+                <div class="alert d-flex justify-content-between align-items-center rounded-3 mb-4"
+                     style="@(isErrorStatus ? "background-color: rgba(147, 0, 10, 0.45); border: 1px solid #ffb4ab; color: #ffdad6;" : "background-color: rgba(0, 158, 185, 0.25); border: 1px solid #4cd7f6; color: #acedff;")">
+                    <span>@statusMessage</span>
+                    <button type="button" class="btn-close btn-close-white" @onclick="() => statusMessage = null"></button>
+                </div>
+            }
+
             @* פאנל סינון וחיפוש עובדים *@
             <section class="sm-dark-panel mb-4 p-3 p-md-4">
                 <div class="row g-2 align-items-center">
-                    <div class="col-12 col-lg-5">
+                    <div class="col-12 col-lg-6">
                         <div class="input-group sm-dark-input-group">
                             <span class="input-group-text">
                                 <span class="material-symbols-outlined fs-5">search</span>
                             </span>
                             <input type="text"
                                    class="form-control"
-                                   placeholder="חיפוש לפי שם מלא, אימייל או שם משתמש..." />
+                                   placeholder="חיפוש לפי שם מלא, אימייל או שם משתמש..."
+                                   @bind="searchQuery"
+                                   @bind:event="oninput" />
                         </div>
                     </div>
-                    <div class="col-12 col-md-4 col-lg-3">
+                    <div class="col-12 col-md-6 col-lg-3">
                         <div class="sm-dark-input-group">
-                            <select class="form-select">
-                                <option value="" style="background-color: #181b25;">כל התפקידים (הכל)</option>
-                                <option value="1" style="background-color: #181b25;">מנהל מערכת (Admin)</option>
-                                <option value="3" style="background-color: #181b25;">מנהל משמרת (Manager)</option>
-                                <option value="2" style="background-color: #181b25;">עובד / נציג (Employee)</option>
+                            <select class="form-select" @bind="selectedRoleFilter">
+                                <option value="0" style="background-color: #181b25;">כל התפקידים (הכל)</option>
+                                <option value="1" style="background-color: #181b25;">מנהל עבודה</option>
+                                <option value="3" style="background-color: #181b25;">מנהל משמרת</option>
+                                <option value="2" style="background-color: #181b25;">עובד / נציג</option>
                             </select>
                         </div>
                     </div>
-                    <div class="col-12 col-md-4 col-lg-2">
+                    <div class="col-12 col-md-6 col-lg-3">
                         <div class="sm-dark-input-group">
-                            <select class="form-select">
-                                <option value="" style="background-color: #181b25;">כל המחלקות</option>
-                                <option value="management" style="background-color: #181b25;">הנהלה ומערכות</option>
-                                <option value="support" style="background-color: #181b25;">מוקד שירות לקוחות</option>
-                                <option value="tech" style="background-color: #181b25;">מוקד תמיכה טכני</option>
-                                <option value="vip" style="background-color: #181b25;">מוקד VIP</option>
-                            </select>
-                        </div>
-                    </div>
-                    <div class="col-12 col-md-4 col-lg-2">
-                        <div class="sm-dark-input-group">
-                            <select class="form-select">
-                                <option value="" style="background-color: #181b25;">כל הסטטוסים</option>
-                                <option value="active" style="background-color: #181b25;">פעיל</option>
-                                <option value="pending" style="background-color: #181b25;">ממתין להפעלה</option>
-                                <option value="suspended" style="background-color: #181b25;">מושהה</option>
+                            <select class="form-select" @bind="selectedStatusFilter">
+                                <option value="all" style="background-color: #181b25;">כל הסטטוסים</option>
+                                <option value="active" style="background-color: #181b25;">פעילים בלבד</option>
+                                <option value="inactive" style="background-color: #181b25;">ממתינים / לא פעילים</option>
                             </select>
                         </div>
                     </div>
                 </div>
             </section>
 
-            @* טבלת עובדים והרשאות מודרנית בסגנון Stitch *@
+            @* טבלת עובדים, הרשאות ומחלקות *@
             <section class="sm-dark-panel">
                 <div class="d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2 mb-3">
                     <div>
-                        <h4 class="fw-bold text-white mb-0">רשימת עובדים והרשאות גישה</h4>
-                        <small style="color: #908fa0;">צפייה בפרטי המשתמשים, שיוך מחלקתי, שם משתמש ושינוי הרשאות במערכת</small>
+                        <h4 class="fw-bold text-white mb-0">רשימת עובדים, הרשאות ומחלקות</h4>
+                        <small style="color: #908fa0;">שני תפקיד, הגדירי אילו מחלקות מותרות לכל עובד, או אשרי גישה למערכת</small>
                     </div>
                     <span class="badge rounded-pill px-3 py-2" style="background-color: rgba(128, 131, 255, 0.2); color: #c0c1ff;">
-                        מציג 6 עובדים מתוך 24
+                        מציג @FilteredUsers.Count עובדים מתוך @allUsers.Count
                     </span>
                 </div>
 
-                <div class="table-responsive">
-                    <table class="sm-dark-table">
-                        <thead>
-                            <tr>
-                                <th>עובד / שם מלא</th>
-                                <th>שם משתמש</th>
-                                <th>כתובת אימייל</th>
-                                <th>מחלקה / צוות</th>
-                                <th>תפקיד והרשאה</th>
-                                <th>סטטוס</th>
-                                <th class="text-start">פעולות ניהול</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @* שורה 1 - ישראל ישראלי (מנהל מערכת) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background: linear-gradient(135deg, #c0c1ff, #494bd6); color: #1000a9;">
-                                            <span>י״י</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #34d399; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="d-flex align-items-center gap-1">
-                                                <span class="fw-bold text-white">ישראל ישראלי</span>
-                                                <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;" title="חשבון מאומת">verified</span>
+                @if (isLoading)
+                {
+                    <div class="text-center py-5">
+                        <div class="spinner-border text-info mb-2" role="status"></div>
+                        <div style="color: #c7c4d7;">טוען רשימת עובדים ממסד הנתונים...</div>
+                    </div>
+                }
+                else if (FilteredUsers.Count == 0)
+                {
+                    <div class="text-center py-5" style="color: #908fa0;">
+                        <span class="material-symbols-outlined fs-1 mb-2 d-block">person_off</span>
+                        <div>לא נמצאו משתמשים התואמים לסינון הנוכחי.</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="table-responsive">
+                        <table class="sm-dark-table">
+                            <thead>
+                                <tr>
+                                    <th>עובד / שם מלא</th>
+                                    <th>הגדרת תפקיד</th>
+                                    <th>מחלקות בהן יכול לעבוד</th>
+                                    <th>סטטוס</th>
+                                    <th class="text-start">פעולות</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (var user in FilteredUsers)
+                                {
+                                    var userDepts = branchDepartments
+                                        .Where(d => user.AllowedDepartmentIds != null && user.AllowedDepartmentIds.Contains(d.Id))
+                                        .ToList();
+
+                                    <tr>
+                                        <td>
+                                            <div class="d-flex align-items-center gap-3">
+                                                <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
+                                                     style="width: 40px; height: 40px; background: @GetAvatarBackground(user.RoleId); color: @GetAvatarColor(user.RoleId);">
+                                                    <span>@GetInitials(user.FullName, user.Username)</span>
+                                                    <span class="position-absolute bottom-0 start-0 rounded-circle"
+                                                          style="width: 10px; height: 10px; background-color: @(user.IsActive ? "#34d399" : "#fbbf24"); border: 2px solid #1c1f29;"></span>
+                                                </div>
+                                                <div>
+                                                    <div class="d-flex align-items-center gap-1">
+                                                        <span class="fw-bold text-white">@(string.IsNullOrWhiteSpace(user.FullName) ? user.Username : user.FullName)</span>
+                                                        @if (user.RoleId == 1)
+                                                        {
+                                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;" title="מנהל עבודה">verified</span>
+                                                        }
+                                                    </div>
+                                                    <small style="color: #908fa0;">@@@user.Username • @user.Email</small>
+                                                </div>
                                             </div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1001</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #4cd7f6;">@@israel_y</span>
-                                </td>
-                                <td style="color: #c7c4d7;">israel@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">הנהלה ומערכות</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: rgba(128, 131, 255, 0.25); color: #e1e0ff; box-shadow: 0 0 12px rgba(128,131,255,0.3);">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">shield_person</span>
-                                        <span>מנהל מערכת</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
-                                </td>
-                                <td class="text-start">
-                                    <div class="d-inline-flex gap-1">
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="עריכת עובד והרשאה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">edit</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="איפוס סיסמה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">lock_reset</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="השבתת משתמש">
-                                            <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">block</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                                        </td>
 
-                            @* שורה 2 - נועה גולן (מנהלת משמרת) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background-color: #262a34; color: #4cd7f6;">
-                                            <span>נ״ג</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #34d399; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="fw-bold text-white">נועה גולן</div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1022</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #4cd7f6;">@@noa_g</span>
-                                </td>
-                                <td style="color: #c7c4d7;">noa.g@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">מוקד שירות לקוחות</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">badge</span>
-                                        <span>מנהל משמרת</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
-                                </td>
-                                <td class="text-start">
-                                    <div class="d-inline-flex gap-1">
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="עריכת עובד והרשאה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">edit</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="איפוס סיסמה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">lock_reset</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="השבתת משתמש">
-                                            <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">block</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                                        <td>
+                                            <select class="form-select form-select-sm"
+                                                    style="background-color: #181b25; color: #dfe2ef; border: 1px solid #464554; max-width: 165px;"
+                                                    value="@user.RoleId"
+                                                    disabled="@(user.Id == Session.UserId)"
+                                                    @onchange="@(e => ChangeUserRoleAsync(user, int.Parse(e.Value?.ToString() ?? "2")))">
+                                                <option value="2">עובד / נציג</option>
+                                                <option value="3">מנהל משמרת</option>
+                                                <option value="1">מנהל עבודה</option>
+                                            </select>
+                                        </td>
 
-                            @* שורה 3 - אלון מזרחי (מנהל משמרת) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background-color: #262a34; color: #4cd7f6;">
-                                            <span>א״מ</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #34d399; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="fw-bold text-white">אלון מזרחי</div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1045</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #4cd7f6;">@@alon_m</span>
-                                </td>
-                                <td style="color: #c7c4d7;">alon.m@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">מוקד תמיכה טלפוני</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">badge</span>
-                                        <span>מנהל משמרת</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
-                                </td>
-                                <td class="text-start">
-                                    <div class="d-inline-flex gap-1">
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="עריכת עובד והרשאה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">edit</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="איפוס סיסמה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">lock_reset</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="השבתת משתמש">
-                                            <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">block</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                                        <td>
+                                            <div class="d-flex flex-wrap align-items-center gap-1">
+                                                @if (userDepts.Count == 0)
+                                                {
+                                                    <small class="fst-italic me-1" style="color: #908fa0;">לא הוגדרו מחלקות</small>
+                                                }
+                                                else
+                                                {
+                                                    @foreach (var d in userDepts)
+                                                    {
+                                                        <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(0, 158, 185, 0.2); color: #4cd7f6;">
+                                                            @d.Name
+                                                        </span>
+                                                    }
+                                                }
 
-                            @* שורה 4 - דניאל לוי (עובד מוקד) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background-color: #353943; color: #dfe2ef;">
-                                            <span>ד״ל</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #34d399; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="fw-bold text-white">דניאל לוי</div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1051</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #c0c1ff;">@@daniel_l</span>
-                                </td>
-                                <td style="color: #c7c4d7;">daniel.l@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">מוקד שירות לקוחות</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: #262a34; color: #d0bcff;">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">person</span>
-                                        <span>עובד מוקד</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
-                                </td>
-                                <td class="text-start">
-                                    <div class="d-inline-flex gap-1">
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="עריכת עובד והרשאה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">edit</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="איפוס סיסמה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">lock_reset</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="השבתת משתמש">
-                                            <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">block</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                                                <button type="button"
+                                                        class="sm-btn-dark-secondary py-1 px-2 ms-1 d-inline-flex align-items-center gap-1"
+                                                        style="font-size: 0.78rem;"
+                                                        @onclick="() => OpenDepartmentsModal(user)">
+                                                    <span class="material-symbols-outlined" style="font-size: 15px; color: #c0c1ff;">edit</span>
+                                                    <span>הגדר מחלקות</span>
+                                                </button>
+                                            </div>
+                                        </td>
 
-                            @* שורה 5 - מיה כהן (עובדת מוקד) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background-color: #353943; color: #dfe2ef;">
-                                            <span>מ״כ</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #34d399; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="fw-bold text-white">מיה כהן</div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1058</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #c0c1ff;">@@maya_c</span>
-                                </td>
-                                <td style="color: #c7c4d7;">maya.c@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">מוקד תמיכה טכנית</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: #262a34; color: #d0bcff;">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">person</span>
-                                        <span>עובד מוקד</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל</span>
-                                </td>
-                                <td class="text-start">
-                                    <div class="d-inline-flex gap-1">
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="עריכת עובד והרשאה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">edit</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="איפוס סיסמה">
-                                            <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">lock_reset</span>
-                                        </button>
-                                        <button type="button" class="sm-btn-dark-secondary p-1 px-2" title="השבתת משתמש">
-                                            <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">block</span>
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
+                                        <td>
+                                            @if (user.IsActive)
+                                            {
+                                                <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7;">● פעיל ומאושר</span>
+                                            }
+                                            else
+                                            {
+                                                <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(245, 158, 11, 0.2); color: #fcd34d;">● ממתין / לא פעיל</span>
+                                            }
+                                        </td>
 
-                            @* שורה 6 - גיא שפירא (ממתין להפעלה) *@
-                            <tr>
-                                <td>
-                                    <div class="d-flex align-items-center gap-3">
-                                        <div class="position-relative rounded-circle d-flex align-items-center justify-content-center fw-bold"
-                                             style="width: 40px; height: 40px; background-color: #262a34; color: #908fa0;">
-                                            <span>ג״ש</span>
-                                            <span class="position-absolute bottom-0 start-0 rounded-circle"
-                                                  style="width: 10px; height: 10px; background-color: #fbbf24; border: 2px solid #1c1f29;"></span>
-                                        </div>
-                                        <div>
-                                            <div class="fw-bold text-white">גיא שפירא</div>
-                                            <small style="color: #908fa0;">מזהה: #EMP-1064</small>
-                                        </div>
-                                    </div>
-                                </td>
-                                <td>
-                                    <span class="font-monospace small" style="color: #908fa0;">@@guy_s</span>
-                                </td>
-                                <td style="color: #c7c4d7;">guy.s@@shiftmaster.io</td>
-                                <td>
-                                    <span class="badge rounded-2 px-2 py-1" style="background-color: #262a34; color: #dfe2ef;">מוקד VIP</span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-3 py-1 d-inline-flex align-items-center gap-1"
-                                          style="background-color: #262a34; color: #d0bcff;">
-                                        <span class="material-symbols-outlined" style="font-size: 14px;">person</span>
-                                        <span>עובד מוקד</span>
-                                    </span>
-                                </td>
-                                <td>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(245, 158, 11, 0.2); color: #fcd34d;">⏳ ממתין להפעלה</span>
-                                </td>
-                                <td class="text-start">
-                                    <button type="button" class="sm-btn-glow py-1 px-3 small">הפעלת חשבון</button>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
+                                        <td class="text-start">
+                                            @if (user.IsActive)
+                                            {
+                                                <button type="button"
+                                                        class="sm-btn-dark-secondary p-1 px-2 d-inline-flex align-items-center gap-1"
+                                                        disabled="@(user.Id == Session.UserId)"
+                                                        @onclick="() => DeactivateUserAsync(user)">
+                                                    <span class="material-symbols-outlined fs-6" style="color: @(user.Id != Session.UserId ? "#ffb4ab" : "#6b7280");">block</span>
+                                                    <span class="small" style="color: @(user.Id != Session.UserId ? "#ffb4ab" : "#6b7280");">השבת</span>
+                                                </button>
+                                            }
+                                            else
+                                            {
+                                                <button type="button"
+                                                        class="sm-btn-dark-secondary p-1 px-2 d-inline-flex align-items-center gap-1"
+                                                        style="border-color: #34d399;"
+                                                        @onclick="() => ActivateUserAsync(user)">
+                                                    <span class="material-symbols-outlined fs-6" style="color: #6ee7b7;">check_circle</span>
+                                                    <span class="small" style="color: #6ee7b7;">אשר והפעל</span>
+                                                </button>
+                                            }
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                }
             </section>
-
         </div>
+
+        @* חלון בחירת מחלקות לעובד (Modal) *@
+        @if (editingDepartmentsUser != null)
+        {
+            <div class="position-fixed top-0 start-0 w-100 h-100 d-flex align-items-center justify-content-center p-3"
+                 style="background-color: rgba(10, 12, 18, 0.8); z-index: 1050; backdrop-filter: blur(4px);">
+                <div class="sm-dark-panel w-100" style="max-width: 480px; border: 1px solid rgba(76, 215, 246, 0.35);">
+                    <div class="d-flex justify-content-between align-items-center mb-3 pb-2 border-bottom border-secondary border-opacity-25">
+                        <div>
+                            <h5 class="fw-bold text-white mb-0">הגדרת מחלקות לעובד</h5>
+                            <small style="color: #4cd7f6;">@(string.IsNullOrWhiteSpace(editingDepartmentsUser.FullName) ? editingDepartmentsUser.Username : editingDepartmentsUser.FullName)</small>
+                        </div>
+                        <button type="button" class="btn-close btn-close-white" @onclick="CloseDepartmentsModal"></button>
+                    </div>
+
+                    @if (branchDepartments.Count == 0)
+                    {
+                        <div class="text-center py-4" style="color: #c7c4d7;">
+                            <p class="mb-3">עדיין לא הוגדרו מחלקות בסניף שלך.</p>
+                            <a href="/admin/departments" class="sm-btn-glow text-decoration-none d-inline-flex">
+                                <span>צור מחלקה ראשונה</span>
+                            </a>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="small mb-3" style="color: #c7c4d7;">סמני את כל המחלקות שבהן העובד מוסמך להשתבץ למשמרות:</p>
+
+                        <div class="d-flex flex-column gap-2 mb-4">
+                            @foreach (var dept in branchDepartments)
+                            {
+                                bool isChecked = tempSelectedDeptIds.Contains(dept.Id);
+                                <label class="sm-dark-card p-3 d-flex align-items-center justify-content-between mb-0"
+                                       style="cursor: pointer; border-color: @(isChecked ? "#4cd7f6" : "rgba(255,255,255,0.08)");">
+                                    <div>
+                                        <div class="fw-bold text-white">@dept.Name</div>
+                                        @if (!string.IsNullOrWhiteSpace(dept.Description))
+                                        {
+                                            <small style="color: #908fa0;">@dept.Description</small>
+                                        }
+                                    </div>
+                                    <input class="form-check-input fs-5 m-0"
+                                           type="checkbox"
+                                           checked="@isChecked"
+                                           @onchange="(e) => ToggleTempDepartment(dept.Id, (bool)(e.Value ?? false))" />
+                                </label>
+                            }
+                        </div>
+
+                        <div class="d-flex justify-content-end gap-2">
+                            <button type="button" class="sm-btn-dark-secondary" @onclick="CloseDepartmentsModal">ביטול</button>
+                            <button type="button" class="sm-btn-glow" disabled="@isSavingDepartments" @onclick="SaveUserDepartmentsAsync">
+                                <span class="material-symbols-outlined fs-5">save</span>
+                                <span>@(isSavingDepartments ? "שומר..." : "שמור מחלקות")</span>
+                            </button>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
     </div>
 }
 
 @code {
-    // דגל המציין האם המשתמש מורשה לצפות בדף ניהול המשתמשים
     private bool isAuthorized = false;
+    private bool isLoading = true;
+    private List<User> allUsers = new();
+    private List<Department> branchDepartments = new();
 
-    protected override void OnInitialized()
+    private string searchQuery = "";
+    private int selectedRoleFilter = 0;
+    private string selectedStatusFilter = "all";
+
+    private string? statusMessage;
+    private bool isErrorStatus = false;
+
+    // משתנים עבור חלון שיוך מחלקות לעובד
+    private User? editingDepartmentsUser;
+    private HashSet<int> tempSelectedDeptIds = new();
+    private bool isSavingDepartments = false;
+
+    private List<User> FilteredUsers => allUsers
+        .Where(u =>
+            (string.IsNullOrWhiteSpace(searchQuery) ||
+             (u.FullName?.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ?? false) ||
+             (u.Username?.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ?? false) ||
+             (u.Email?.Contains(searchQuery, StringComparison.OrdinalIgnoreCase) ?? false)) &&
+            (selectedRoleFilter == 0 || u.RoleId == selectedRoleFilter) &&
+            (selectedStatusFilter == "all" ||
+             (selectedStatusFilter == "active" && u.IsActive) ||
+             (selectedStatusFilter == "inactive" && !u.IsActive)))
+        .ToList();
+
+    protected override async Task OnInitializedAsync()
     {
-        // בדיקת התחברות: אם המשתמש לא מחובר, הפניה לדף הכניסה
         if (!Session.IsLoggedIn)
         {
             Navigation.NavigateTo("/login");
             return;
         }
 
-        // בדיקת הרשאה: רק מנהל מערכת (RoleId == 1) מורשה לנהל משתמשים והרשאות
-        if (Session.RoleId != 1)
+        if (Session.RoleId != 1 && Session.RoleId != 4)
         {
             Navigation.NavigateTo("/access-denied");
             return;
         }
 
         isAuthorized = true;
+        await LoadUsersAsync();
     }
+
+    private async Task LoadUsersAsync()
+    {
+        isLoading = true;
+        statusMessage = null;
+
+        try
+        {
+            int branchId = Session.BranchId > 0 ? Session.BranchId : 1;
+            branchDepartments = await Http.GetFromJsonAsync<List<Department>>($"api/Department/branch/{branchId}") ?? new();
+
+            var result = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new List<User>();
+            allUsers = Session.RoleId == 4
+                ? result
+                : result.Where(u => u.BranchId == branchId).ToList();
+        }
+        catch (Exception ex)
+        {
+            isErrorStatus = true;
+            statusMessage = $"שגיאה בטעינת רשימת המשתמשים: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void OpenDepartmentsModal(User user)
+    {
+        editingDepartmentsUser = user;
+        tempSelectedDeptIds = new HashSet<int>(user.AllowedDepartmentIds ?? new List<int>());
+    }
+
+    private void CloseDepartmentsModal()
+    {
+        editingDepartmentsUser = null;
+        tempSelectedDeptIds.Clear();
+    }
+
+    private void ToggleTempDepartment(int deptId, bool isChecked)
+    {
+        if (isChecked)
+            tempSelectedDeptIds.Add(deptId);
+        else
+            tempSelectedDeptIds.Remove(deptId);
+    }
+
+    private async Task SaveUserDepartmentsAsync()
+    {
+        if (editingDepartmentsUser == null) return;
+
+        isSavingDepartments = true;
+        statusMessage = null;
+
+        try
+        {
+            var deptList = tempSelectedDeptIds.ToList();
+            var response = await Http.PutAsJsonAsync($"api/user/{editingDepartmentsUser.Id}/departments", deptList);
+
+            if (response.IsSuccessStatusCode)
+            {
+                editingDepartmentsUser.AllowedDepartmentIds = deptList;
+                isErrorStatus = false;
+                statusMessage = $"המחלקות של {editingDepartmentsUser.FullName} עודכנו בהצלחה!";
+                CloseDepartmentsModal();
+            }
+            else
+            {
+                isErrorStatus = true;
+                statusMessage = "שמירת המחלקות נכשלה.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isErrorStatus = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+        finally
+        {
+            isSavingDepartments = false;
+        }
+    }
+
+    private async Task DeactivateUserAsync(User user)
+    {
+        statusMessage = null;
+        try
+        {
+            var response = await Http.DeleteAsync($"api/user/{user.Id}");
+            if (response.IsSuccessStatusCode)
+            {
+                user.IsActive = false;
+                isErrorStatus = false;
+                statusMessage = $"המשתמש {user.FullName} הועבר למצב לא-פעיל בהצלחה.";
+            }
+            else
+            {
+                isErrorStatus = true;
+                statusMessage = "השבתת המשתמש נכשלה.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isErrorStatus = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+    }
+
+    private async Task ActivateUserAsync(User user)
+    {
+        statusMessage = null;
+        try
+        {
+            var response = await Http.PutAsync($"api/user/{user.Id}/activate", null);
+            if (response.IsSuccessStatusCode)
+            {
+                user.IsActive = true;
+                isErrorStatus = false;
+                statusMessage = $"המשתמש {user.FullName} אושר והופעל בהצלחה!";
+            }
+            else
+            {
+                isErrorStatus = true;
+                statusMessage = "אישור המשתמש נכשל.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isErrorStatus = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+    }
+
+    private async Task ChangeUserRoleAsync(User user, int newRoleId)
+    {
+        statusMessage = null;
+        try
+        {
+            var response = await Http.PutAsync($"api/user/{user.Id}/role/{newRoleId}", null);
+            if (response.IsSuccessStatusCode)
+            {
+                user.RoleId = newRoleId;
+                isErrorStatus = false;
+                string roleName = newRoleId switch
+                {
+                    1 => "מנהל עבודה",
+                    3 => "מנהל משמרת",
+                    _ => "עובד / נציג"
+                };
+                statusMessage = $"הרשאת המשתמש {user.FullName} עודכנה ל-{roleName}.";
+            }
+            else
+            {
+                isErrorStatus = true;
+                statusMessage = "עדכון תפקיד המשתמש נכשל.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isErrorStatus = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+    }
+
+    private string GetInitials(string? fullName, string? username)
+    {
+        string source = !string.IsNullOrWhiteSpace(fullName) ? fullName.Trim() : (username ?? "?");
+        var parts = source.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length >= 2)
+        {
+            return $"{parts[0][0]}״{parts[1][0]}";
+        }
+        return source.Length >= 2 ? source.Substring(0, 2) : source;
+    }
+
+    private string GetAvatarBackground(int roleId) => roleId switch
+    {
+        1 => "linear-gradient(135deg, #c0c1ff, #494bd6)",
+        3 => "#262a34",
+        _ => "#353943"
+    };
+
+    private string GetAvatarColor(int roleId) => roleId switch
+    {
+        1 => "#1000a9",
+        3 => "#4cd7f6",
+        _ => "#dfe2ef"
+    };
 }

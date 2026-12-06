@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Threading.Tasks;
 using MySql.Data.MySqlClient;
 using Model;
 
@@ -14,128 +15,98 @@ namespace DAL
             _connectionString = connectionString;
         }
 
-        public List<Shift> GetAllShifts()
+        // 1. שליפת כל המשמרות הפעילות (כולל סניף ועמדת עבודה)
+        public async Task<List<Shift>> GetAllShiftsAsync()
         {
-            List<Shift> shifts = new List<Shift>();
+            var shifts = new List<Shift>();
+            using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
 
-            using (MySqlConnection conn = new MySqlConnection(_connectionString))
+            string query = @"SELECT Id, BranchId, Department, ShiftType, ShiftDate, StartTime, EndTime, RequiredWorkers, IsActive 
+                             FROM shifts 
+                             WHERE IsActive = 1 
+                             ORDER BY ShiftDate ASC, StartTime ASC";
+
+            using var cmd = new MySqlCommand(query, conn);
+            using var reader = await cmd.ExecuteReaderAsync();
+
+            while (await reader.ReadAsync())
             {
-                conn.Open();
-                string query = "SELECT Id, ShiftName, StartTime, EndTime, RequiredEmployees, IsActive FROM Shifts";
-
-                using (MySqlCommand cmd = new MySqlCommand(query, conn))
+                shifts.Add(new Shift
                 {
-                    using (var reader = cmd.ExecuteReader())
-                    {
-                        while (reader.Read())
-                        {
-                            TimeSpan startTimeSpan = reader["StartTime"] != DBNull.Value ? (TimeSpan)reader["StartTime"] : TimeSpan.Zero;
-                            TimeSpan endTimeSpan = reader["EndTime"] != DBNull.Value ? (TimeSpan)reader["EndTime"] : TimeSpan.Zero;
-
-                            shifts.Add(new Shift
-                            {
-                                Id = Convert.ToInt32(reader["Id"]),
-                                ShiftName = reader["ShiftName"] != DBNull.Value ? reader["ShiftName"].ToString()! : "",
-                                StartTime = DateTime.Today.Add(startTimeSpan),
-                                EndTime = DateTime.Today.Add(endTimeSpan),
-                                RequiredEmployees = reader["RequiredEmployees"] != DBNull.Value ? Convert.ToInt32(reader["RequiredEmployees"]) : 1,
-                                IsActive = reader["IsActive"] != DBNull.Value ? Convert.ToBoolean(reader["IsActive"]) : true
-                            });
-                        }
-                    }
-                }
+                    Id = Convert.ToInt32(reader["Id"]),
+                    BranchId = reader["BranchId"] != DBNull.Value ? Convert.ToInt32(reader["BranchId"]) : 1,
+                    Department = reader["Department"]?.ToString() ?? "כללי",
+                    ShiftType = reader["ShiftType"]?.ToString() ?? string.Empty,
+                    ShiftDate = Convert.ToDateTime(reader["ShiftDate"]),
+                    StartTime = (TimeSpan)reader["StartTime"],
+                    EndTime = (TimeSpan)reader["EndTime"],
+                    RequiredWorkers = Convert.ToInt32(reader["RequiredWorkers"]),
+                    IsActive = reader["IsActive"] != DBNull.Value && Convert.ToBoolean(reader["IsActive"])
+                });
             }
             return shifts;
         }
 
-        public Shift? GetShiftById(int id)
+        // 2. יצירת משמרת חדשה במקום עבודה ועמדה ספציפיים
+        public async Task<bool> AddShiftAsync(Shift shift)
         {
-            using (MySqlConnection conn = new MySqlConnection(_connectionString))
-            {
-                conn.Open();
-                string query = "SELECT Id, ShiftName, StartTime, EndTime, RequiredEmployees, IsActive FROM Shifts WHERE Id = @Id";
+            using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
 
-                using (MySqlCommand cmd = new MySqlCommand(query, conn))
-                {
-                    cmd.Parameters.AddWithValue("@Id", id);
-                    using (var reader = cmd.ExecuteReader())
-                    {
-                        if (reader.Read())
-                        {
-                            return new Shift
-                            {
-                                Id = Convert.ToInt32(reader["Id"]),
-                                ShiftName = reader["ShiftName"].ToString()!,
-                                StartTime = Convert.ToDateTime(reader["StartTime"]),
-                                EndTime = Convert.ToDateTime(reader["EndTime"]),
-                                RequiredEmployees = Convert.ToInt32(reader["RequiredEmployees"]),
-                                IsActive = Convert.ToBoolean(reader["IsActive"])
-                            };
-                        }
-                    }
-                }
-            }
-            return null;
+            string query = @"INSERT INTO shifts (BranchId, Department, ShiftType, ShiftDate, StartTime, EndTime, RequiredWorkers, IsActive) 
+                             VALUES (@BranchId, @Department, @ShiftType, @ShiftDate, @StartTime, @EndTime, @RequiredWorkers, 1)";
+
+            using var cmd = new MySqlCommand(query, conn);
+            cmd.Parameters.AddWithValue("@BranchId", shift.BranchId > 0 ? shift.BranchId : 1);
+            cmd.Parameters.AddWithValue("@Department", string.IsNullOrWhiteSpace(shift.Department) ? "כללי" : shift.Department);
+            cmd.Parameters.AddWithValue("@ShiftType", shift.ShiftType);
+            cmd.Parameters.AddWithValue("@ShiftDate", shift.ShiftDate.Date);
+            cmd.Parameters.AddWithValue("@StartTime", shift.StartTime);
+            cmd.Parameters.AddWithValue("@EndTime", shift.EndTime);
+            cmd.Parameters.AddWithValue("@RequiredWorkers", shift.RequiredWorkers);
+
+            return await cmd.ExecuteNonQueryAsync() > 0;
         }
 
-        public bool AddShift(Shift shift)
+        // 3. עדכון משמרת קיימת
+        public async Task<bool> UpdateShiftAsync(Shift shift)
         {
-            using (MySqlConnection conn = new MySqlConnection(_connectionString))
-            {
-                conn.Open();
-                string query = @"INSERT INTO Shifts (ShiftName, StartTime, EndTime, RequiredEmployees, IsActive) 
-                                VALUES (@ShiftName, @StartTime, @EndTime, @RequiredEmployees, @IsActive)";
+            using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
 
-                using (MySqlCommand cmd = new MySqlCommand(query, conn))
-                {
-                    cmd.Parameters.AddWithValue("@ShiftName", shift.ShiftName);
-                    cmd.Parameters.AddWithValue("@StartTime", shift.StartTime);
-                    cmd.Parameters.AddWithValue("@EndTime", shift.EndTime);
-                    cmd.Parameters.AddWithValue("@RequiredEmployees", shift.RequiredEmployees);
-                    cmd.Parameters.AddWithValue("@IsActive", shift.IsActive);
+            string query = @"UPDATE shifts 
+                             SET Department = @Department,
+                                 ShiftType = @ShiftType, 
+                                 ShiftDate = @ShiftDate, 
+                                 StartTime = @StartTime, 
+                                 EndTime = @EndTime, 
+                                 RequiredWorkers = @RequiredWorkers 
+                             WHERE Id = @Id";
 
-                    return cmd.ExecuteNonQuery() > 0;
-                }
-            }
+            using var cmd = new MySqlCommand(query, conn);
+            cmd.Parameters.AddWithValue("@Id", shift.Id);
+            cmd.Parameters.AddWithValue("@Department", string.IsNullOrWhiteSpace(shift.Department) ? "כללי" : shift.Department);
+            cmd.Parameters.AddWithValue("@ShiftType", shift.ShiftType);
+            cmd.Parameters.AddWithValue("@ShiftDate", shift.ShiftDate.Date);
+            cmd.Parameters.AddWithValue("@StartTime", shift.StartTime);
+            cmd.Parameters.AddWithValue("@EndTime", shift.EndTime);
+            cmd.Parameters.AddWithValue("@RequiredWorkers", shift.RequiredWorkers);
+
+            return await cmd.ExecuteNonQueryAsync() > 0;
         }
 
-        public bool UpdateShift(Shift shift)
+        // 4. מחיקה לוגית (השבתת משמרת)
+        public async Task<bool> DeleteShiftAsync(int id)
         {
-            using (MySqlConnection conn = new MySqlConnection(_connectionString))
-            {
-                conn.Open();
-                string query = @"UPDATE Shifts 
-                                SET ShiftName = @ShiftName, StartTime = @StartTime, EndTime = @EndTime, 
-                                    RequiredEmployees = @RequiredEmployees, IsActive = @IsActive 
-                                WHERE Id = @Id";
+            using var conn = new MySqlConnection(_connectionString);
+            await conn.OpenAsync();
 
-                using (MySqlCommand cmd = new MySqlCommand(query, conn))
-                {
-                    cmd.Parameters.AddWithValue("@Id", shift.Id);
-                    cmd.Parameters.AddWithValue("@ShiftName", shift.ShiftName);
-                    cmd.Parameters.AddWithValue("@StartTime", shift.StartTime);
-                    cmd.Parameters.AddWithValue("@EndTime", shift.EndTime);
-                    cmd.Parameters.AddWithValue("@RequiredEmployees", shift.RequiredEmployees);
-                    cmd.Parameters.AddWithValue("@IsActive", shift.IsActive);
+            string query = "UPDATE shifts SET IsActive = 0 WHERE Id = @Id";
+            using var cmd = new MySqlCommand(query, conn);
+            cmd.Parameters.AddWithValue("@Id", id);
 
-                    return cmd.ExecuteNonQuery() > 0;
-                }
-            }
-        }
-
-        public bool DeleteShift(int id)
-        {
-            using (MySqlConnection conn = new MySqlConnection(_connectionString))
-            {
-                conn.Open();
-                string query = "UPDATE Shifts SET IsActive = 0 WHERE Id = @Id";
-
-                using (MySqlCommand cmd = new MySqlCommand(query, conn))
-                {
-                    cmd.Parameters.AddWithValue("@Id", id);
-                    return cmd.ExecuteNonQuery() > 0;
-                }
-            }
+            return await cmd.ExecuteNonQueryAsync() > 0;
         }
     }
 }

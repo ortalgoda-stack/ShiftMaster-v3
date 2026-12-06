@@ -1,0 +1,302 @@
+﻿@page "/admin/departments"
+@page "/departments-management"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using Model
+@using API.Client.Services
+@inject UserSession Session
+@inject NavigationManager Navigation
+@inject HttpClient Http
+
+@if (isAuthorized)
+{
+    <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
+        <div class="sm-glow-blob-1"></div>
+        <div class="sm-glow-blob-2"></div>
+
+        <div class="container-fluid position-relative" style="max-width: 1200px; z-index: 2;">
+
+            @* פס ניווט עליון *@
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div class="d-flex align-items-center gap-2 small" style="color: #c7c4d7;">
+                    <a href="/admin" class="text-decoration-none d-inline-flex align-items-center gap-1" style="color: #908fa0;">
+                        <span class="material-symbols-outlined fs-6">arrow_forward</span>
+                        <span>חזרה לדשבורד מנהל עבודה</span>
+                    </a>
+                    <span style="color: #464554;">|</span>
+                    <span style="color: #4cd7f6;">ניהול מחלקות ועמדות עבודה</span>
+                </div>
+
+                <a href="/admin/users" class="sm-btn-dark-secondary py-1 px-3 small text-decoration-none">
+                    <span class="material-symbols-outlined fs-6" style="color: #c0c1ff;">group</span>
+                    <span>שיוך עובדים למחלקות</span>
+                </a>
+            </div>
+
+            @* באנר כותרת *@
+            <section class="sm-dark-panel mb-4">
+                <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3">
+                    <div>
+                        <h1 class="fw-bold text-white mb-2">ניהול מחלקות ועמדות עבודה</h1>
+                        <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
+                            הגדירי את המחלקות או העמדות במקום העבודה שלך (לדוגמה: שער, משרד, טלפנות, קופות) כדי לפצל את המשמרות ולהגדיר אילו עובדים מוסמכים לכל מחלקה.
+                        </p>
+                    </div>
+                    <div class="badge rounded-pill px-3 py-2 align-self-start align-self-lg-center"
+                         style="background-color: rgba(0, 158, 185, 0.2); color: #4cd7f6; border: 1px solid rgba(76, 215, 246, 0.3);">
+                        @departments.Count מחלקות פעילות בסניף
+                    </div>
+                </div>
+            </section>
+
+            @if (!string.IsNullOrEmpty(statusMessage))
+            {
+                <div class="alert d-flex justify-content-between align-items-center rounded-3 mb-4"
+                     style="@(isError ? "background-color: rgba(147, 0, 10, 0.45); border: 1px solid #ffb4ab; color: #ffdad6;" : "background-color: rgba(0, 158, 185, 0.25); border: 1px solid #4cd7f6; color: #acedff;")">
+                    <span>@statusMessage</span>
+                    <button type="button" class="btn-close btn-close-white" @onclick="() => statusMessage = null"></button>
+                </div>
+            }
+
+            <div class="row g-4 align-items-start">
+                @* טופס הוספת מחלקה חדשה *@
+                <div class="col-12 col-lg-5">
+                    <section class="sm-dark-panel">
+                        <div class="d-flex align-items-center gap-2 mb-3">
+                            <span class="material-symbols-outlined" style="color: #4cd7f6;">add_business</span>
+                            <h4 class="fw-bold text-white mb-0">הוספת מחלקה חדשה</h4>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label small fw-semibold" style="color: #c7c4d7;">שם המחלקה / העמדה *</label>
+                            <input type="text"
+                                   class="form-control"
+                                   style="background-color: #181b25; color: #ffffff; border: 1px solid #464554;"
+                                   placeholder="לדוגמה: שער ראשי / משרד / מוקד שירות"
+                                   @bind="newDepartment.Name" />
+                        </div>
+
+                        <div class="mb-4">
+                            <label class="form-label small fw-semibold" style="color: #c7c4d7;">תיאור קצר (אופציונלי)</label>
+                            <textarea class="form-control"
+                                      rows="3"
+                                      style="background-color: #181b25; color: #ffffff; border: 1px solid #464554;"
+                                      placeholder="הערות על תפקיד המחלקה או דרישות מיוחדות..."
+                                      @bind="newDepartment.Description"></textarea>
+                        </div>
+
+                        <button type="button"
+                                class="sm-btn-glow w-100 justify-content-center"
+                                disabled="@isSaving"
+                                @onclick="AddDepartmentAsync">
+                            <span class="material-symbols-outlined fs-5">add_circle</span>
+                            <span>@(isSaving ? "שומר מחלקה..." : "הוסף מחלקה")</span>
+                        </button>
+                    </section>
+                </div>
+
+                @* רשימת המחלקות הקיימות *@
+                <div class="col-12 col-lg-7">
+                    <section class="sm-dark-panel">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
+                            <h4 class="fw-bold text-white mb-0">מחלקות קיימות</h4>
+                            <button type="button" class="sm-btn-dark-secondary py-1 px-3 small" @onclick="LoadDataAsync">
+                                <span class="material-symbols-outlined fs-6" style="color: #4cd7f6;">refresh</span>
+                                <span>רענן</span>
+                            </button>
+                        </div>
+
+                        @if (isLoading)
+                        {
+                            <div class="text-center py-5" style="color: #c7c4d7;">טוען מחלקות ממסד הנתונים...</div>
+                        }
+                        else if (departments.Count == 0)
+                        {
+                            <div class="text-center py-5" style="color: #908fa0;">
+                                <span class="material-symbols-outlined fs-1 mb-2 d-block">domain_disabled</span>
+                                <div>עדיין לא נוצרו מחלקות למקום עבודה זה. הוסיפי מחלקה ראשונה מימין!</div>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive">
+                                <table class="sm-dark-table">
+                                    <thead>
+                                        <tr>
+                                            <th>שם המחלקה</th>
+                                            <th>תיאור</th>
+                                            <th>עובדים מוסמכים</th>
+                                            <th class="text-start">מחיקה</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var dept in departments)
+                                        {
+                                            int qualifiedCount = branchUsers.Count(u => u.AllowedDepartmentIds != null && u.AllowedDepartmentIds.Contains(dept.Id));
+                                            <tr>
+                                                <td>
+                                                    <div class="fw-bold text-white">@dept.Name</div>
+                                                    <small style="color: #908fa0;">מזהה: #@dept.Id</small>
+                                                </td>
+                                                <td style="color: #c7c4d7;">
+                                                    @(string.IsNullOrWhiteSpace(dept.Description) ? "—" : dept.Description)
+                                                </td>
+                                                <td>
+                                                    <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(128, 131, 255, 0.2); color: #c0c1ff;">
+                                                        @qualifiedCount עובדים
+                                                    </span>
+                                                </td>
+                                                <td class="text-start">
+                                                    <button type="button"
+                                                            class="sm-btn-dark-secondary p-1 px-2 d-inline-flex align-items-center gap-1"
+                                                            @onclick="() => DeleteDepartmentAsync(dept)">
+                                                        <span class="material-symbols-outlined fs-6" style="color: #ffb4ab;">delete</span>
+                                                        <span class="small" style="color: #ffb4ab;">מחק</span>
+                                                    </button>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
+                    </section>
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    private bool isAuthorized = false;
+    private bool isLoading = true;
+    private bool isSaving = false;
+
+    private List<Department> departments = new();
+    private List<User> branchUsers = new();
+    private Department newDepartment = new();
+
+    private string? statusMessage;
+    private bool isError = false;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!Session.IsLoggedIn)
+        {
+            Navigation.NavigateTo("/login");
+            return;
+        }
+
+        if (Session.RoleId != 1 && Session.RoleId != 4)
+        {
+            Navigation.NavigateTo("/access-denied");
+            return;
+        }
+
+        isAuthorized = true;
+        await LoadDataAsync();
+    }
+
+    private async Task LoadDataAsync()
+    {
+        isLoading = true;
+        try
+        {
+            int branchId = Session.BranchId > 0 ? Session.BranchId : 1;
+            departments = await Http.GetFromJsonAsync<List<Department>>($"api/Department/branch/{branchId}") ?? new();
+
+            var allUsers = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+            branchUsers = allUsers.Where(u => u.BranchId == branchId).ToList();
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאה בטעינת המחלקות: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task AddDepartmentAsync()
+    {
+        statusMessage = null;
+
+        if (string.IsNullOrWhiteSpace(newDepartment.Name))
+        {
+            isError = true;
+            statusMessage = "חובה להזין שם מחלקה לפני ההוספה.";
+            return;
+        }
+
+        if (departments.Any(d => d.Name.Trim().Equals(newDepartment.Name.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            isError = true;
+            statusMessage = "מחלקה בשם זה כבר קיימת בסניף שלך.";
+            return;
+        }
+
+        isSaving = true;
+        try
+        {
+            newDepartment.BranchId = Session.BranchId > 0 ? Session.BranchId : 1;
+            var response = await Http.PostAsJsonAsync("api/Department", newDepartment);
+
+            if (response.IsSuccessStatusCode)
+            {
+                var created = await response.Content.ReadFromJsonAsync<Department>();
+                if (created != null)
+                {
+                    departments.Insert(0, created);
+                }
+                else
+                {
+                    await LoadDataAsync();
+                }
+
+                isError = false;
+                statusMessage = $"המחלקה \"{newDepartment.Name}\" נוצרה ונשמרה בהצלחה!";
+                newDepartment = new Department();
+            }
+            else
+            {
+                isError = true;
+                statusMessage = "הוספת המחלקה נכשלה בשרת.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteDepartmentAsync(Department dept)
+    {
+        statusMessage = null;
+        try
+        {
+            var response = await Http.DeleteAsync($"api/Department/{dept.Id}");
+            if (response.IsSuccessStatusCode)
+            {
+                departments.Remove(dept);
+                isError = false;
+                statusMessage = $"המחלקה \"{dept.Name}\" נמחקה.";
+            }
+            else
+            {
+                isError = true;
+                statusMessage = "מחיקת המחלקה נכשלה.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            statusMessage = $"שגיאת תקשורת: {ex.Message}";
+        }
+    }
+}

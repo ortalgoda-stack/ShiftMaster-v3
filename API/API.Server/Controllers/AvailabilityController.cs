@@ -1,9 +1,8 @@
 ﻿using System;
 using System.Collections.Generic;
-using System.Text;
-using Model;
-
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
+using Model;
 using ShiftMaster.DAL;
 
 namespace ShiftMaster.Controllers
@@ -21,11 +20,11 @@ namespace ShiftMaster.Controllers
         }
 
         [HttpGet]
-        public IActionResult GetAll()
+        public async Task<IActionResult> GetAll()
         {
             try
             {
-                var result = _dal.GetAllAvailabilities();
+                var result = await _dal.GetAllAsync();
                 return Ok(result);
             }
             catch (Exception ex)
@@ -49,5 +48,29 @@ namespace ShiftMaster.Controllers
                 return StatusCode(500, new { message = "שגיאה בהוספת זמינות", error = ex.Message });
             }
         }
+
+        [HttpPost("week")]
+        public async Task<IActionResult> SaveWeek([FromBody] WeekAvailabilityRequest request)
+        {
+            if (request == null || request.UserId <= 0)
+                return BadRequest(new { message = "נתוני בקשה לא תקינים" });
+
+            try
+            {
+                await _dal.SaveWeekAvailabilityAsync(request.UserId, request.WeekStartDate, request.Items ?? new());
+                return Ok(new { message = "הזמינות השבועית נשמרה בהצלחה" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בשמירת הזמינות השבועית", error = ex.Message });
+            }
+        }
+    }
+
+    public class WeekAvailabilityRequest
+    {
+        public int UserId { get; set; }
+        public DateTime WeekStartDate { get; set; }
+        public List<AvailabilityRecord> Items { get; set; } = new();
     }
 }

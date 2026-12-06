@@ -1,494 +1,1182 @@
 ﻿@page "/manager/shifts"
+@using System.Net.Http.Json
 @using API.Client.Services
+@using Model
 @inject UserSession Session
 @inject NavigationManager Navigation
+@inject HttpClient Http
 
-@* דף ניהול משמרות ולוח שיבוצים (מנהל משמרת ומנהל מערכת) - מטריצת שיבוצים שבועית בעיצוב כהה *@
+<PageTitle>ניהול ושיבוץ משמרות לפי מחלקה | ShiftMaster</PageTitle>
+
 @if (isAuthorized)
 {
     <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
         <div class="sm-glow-blob-1"></div>
         <div class="sm-glow-blob-2"></div>
 
-        <div class="container-fluid position-relative" style="max-width: 1400px; z-index: 2;">
+        <div class="container-fluid position-relative" style="z-index: 2;">
 
-            @* פס ניווט וסטטוס סנכרון *@
-            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
-                <div class="d-flex align-items-center gap-2 small" style="color: #c7c4d7;">
-                    <a href="@(Session.RoleId == 1 ? "/admin" : "/manager")"
-                       class="text-decoration-none d-inline-flex align-items-center gap-1"
-                       style="color: #908fa0;">
-                        <span class="material-symbols-outlined fs-6">arrow_forward</span>
-                        <span>חזרה ללוח הבקרה</span>
-                    </a>
-                    <span style="color: #464554;">|</span>
-                    <span style="color: #4cd7f6;">ניהול משמרות ושיבוצים</span>
-                </div>
-
-                <div class="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2"
-                     style="background-color: #262a34; color: #dfe2ef;">
-                    <span class="rounded-circle" style="width: 8px; height: 8px; background-color: #4cd7f6; box-shadow: 0 0 8px #4cd7f6;"></span>
-                    <span>שבוע 44 פתוח לעריכה • סנכרון נתונים פעיל</span>
-                </div>
-            </div>
-
-            @* באנר כותרת וכפתורי פעולה *@
-            <section class="sm-dark-panel mb-4">
-                <div class="d-flex flex-column flex-xl-row justify-content-between align-items-xl-end gap-4">
+            <!-- כותרת ראשית וכפתורי פעולה -->
+            <div class="sm-dark-panel p-4 mb-4">
+                <div class="d-flex flex-wrap justify-content-between align-items-center gap-3">
                     <div>
-                        <h1 class="fw-bold text-white mb-2">ניהול משמרות ולוח שיבוצים</h1>
-                        <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
-                            תכנון שבועי, איוש עמדות ומעקב אילוצים בזמן אמת בליווי שיבוץ חכם.
+                        <span class="badge bg-info text-dark mb-2 px-3 py-2 fw-bold">
+                            <span class="material-symbols-outlined align-middle fs-6 me-1">domain</span>
+                            @currentBranchName
+                        </span>
+                        <h2 class="fw-bold text-white mb-1">ניהול ושיבוץ משמרות לפי מחלקה</h2>
+                        <p class="text-white-50 mb-0">
+                            בחרי מחלקה כדי ליצור משמרות ולשבץ עובדים מוסמכים עבורה בנפרד
                         </p>
                     </div>
 
                     <div class="d-flex flex-wrap gap-2">
-                        <button type="button" class="sm-btn-dark-secondary">
-                            <span class="material-symbols-outlined fs-5" style="color: #908fa0;">file_download</span>
-                            <span>ייצוא לוח</span>
+                        <button class="btn btn-primary fw-bold px-3 py-2" @onclick="OpenCreateModal" disabled="@isSaving">
+                            <span class="material-symbols-outlined align-middle fs-5 me-1">add_circle</span>
+                            @(IsSingleDepartmentSelected ? $"צור משמרת ל{selectedDepartment}" : "צור משמרת חדשה")
                         </button>
-                        <button type="button" class="sm-btn-dark-secondary">
-                            <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">auto_awesome</span>
-                            <span style="color: #4cd7f6;">שיבוץ חכם (AI)</span>
+
+                        <button class="btn btn-success fw-bold px-3 py-2" @onclick="AutoScheduleWeekAsync" disabled="@(isSaving || FilteredWeekShifts.Count == 0)">
+                            <span class="material-symbols-outlined align-middle fs-5 me-1">auto_awesome</span>
+                            @(IsSingleDepartmentSelected ? $"שיבוץ אוטומטי ל{selectedDepartment}" : "שיבוץ אוטומטי לשבוע")
                         </button>
-                        <button type="button" class="sm-btn-dark-secondary">
-                            <span class="material-symbols-outlined fs-5" style="color: #c0c1ff;">send</span>
-                            <span>פרסום לוח שבועי</span>
-                        </button>
-                        <button type="button" class="sm-btn-glow">
-                            <span class="material-symbols-outlined fs-5">add</span>
-                            <span>יצירת משמרת חדשה</span>
+
+                        <button class="btn btn-outline-info fw-bold px-3 py-2" @onclick="DuplicateCurrentWeekToNextAsync" disabled="@(isSaving || FilteredWeekShifts.Count == 0)">
+                            <span class="material-symbols-outlined align-middle fs-5 me-1">content_copy</span>
+                            @(IsSingleDepartmentSelected ? $"שכפל {selectedDepartment} לשבוע הבא" : "שכפל שבוע לשבוע הבא")
                         </button>
                     </div>
                 </div>
 
-                @* סרגל ניווט שבועי, בחירת סניף ותצוגות *@
-                <div class="row g-3 align-items-center mt-3 pt-3 border-top border-secondary border-opacity-25">
-                    <div class="col-12 col-lg-5">
-                        <div class="d-flex align-items-center justify-content-between rounded-3 p-1"
-                             style="background-color: #0a0e17;">
-                            <button type="button" class="btn btn-sm text-secondary border-0" title="שבוע קודם">
-                                <span class="material-symbols-outlined fs-5">chevron_right</span>
+                <!-- סרגל בחירת מחלקה (כרטסות) -->
+                <div class="mt-4 pt-3 border-top border-secondary">
+                    <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
+                        <span class="text-white-50 small fw-bold">
+                            <span class="material-symbols-outlined align-middle fs-6 me-1 text-info">category</span>
+                            בחרי מחלקת עבודה פעילה:
+                        </span>
+
+                        @if (IsSingleDepartmentSelected)
+                        {
+                            <span class="badge bg-primary bg-opacity-25 border border-primary text-info px-3 py-2">
+                                מצב עבודה ממוקד: <strong>@selectedDepartment</strong>
+                                (@SelectedDepartmentQualifiedEmployees.Count עובדים מוסמכים)
+                            </span>
+                        }
+                    </div>
+
+                    <div class="d-flex flex-wrap gap-2">
+                        @foreach (var deptName in availableDepartments)
+                        {
+                            bool isSelected = selectedDepartment == deptName;
+                            int deptWeekShiftsCount = allBranchShifts.Count(s =>
+                                s.ShiftDate.Date >= currentWeekStart.Date &&
+                                s.ShiftDate.Date <= currentWeekStart.AddDays(6).Date &&
+                                s.Department == deptName);
+
+                            <button type="button"
+                                    class="btn @(isSelected ? "btn-info text-dark fw-bold shadow-sm" : "btn-outline-light") px-3 py-2 d-flex align-items-center gap-2"
+                                    @onclick="() => SelectDepartment(deptName)">
+                                <span class="material-symbols-outlined fs-6">@(isSelected ? "check_circle" : "apartment")</span>
+                                <span>@deptName</span>
+                                <span class="badge @(isSelected ? "bg-dark text-info" : "bg-secondary text-white") rounded-pill">
+                                    @deptWeekShiftsCount
+                                </span>
                             </button>
-                            <div class="d-flex align-items-center gap-2 small">
-                                <span class="material-symbols-outlined fs-5" style="color: #c0c1ff;">calendar_month</span>
-                                <span class="fw-bold text-white">שבוע 44: 27 אוק׳ – 02 נוב׳</span>
-                                <span class="badge rounded-pill" style="background-color: rgba(128, 131, 255, 0.25); color: #c0c1ff;">נוכחי</span>
+                        }
+
+                        <button type="button"
+                                class="btn @(selectedDepartment == "ALL" ? "btn-warning text-dark fw-bold" : "btn-outline-secondary text-white-50") px-3 py-2 d-flex align-items-center gap-2"
+                                @onclick='() => SelectDepartment("ALL")'>
+                            <span class="material-symbols-outlined fs-6">grid_view</span>
+                            <span>כל המחלקות (מבט על)</span>
+                        </button>
+                    </div>
+
+                    @if (branchDepartments.Count == 0 && !isLoading)
+                    {
+                        <div class="alert alert-warning mt-3 mb-0 py-2 d-flex justify-content-between align-items-center">
+                            <span>עדיין לא הוגדרו מחלקות בסניף זה. מומלץ להגדיר מחלקות (כמו משרד, שער) כדי לפצל את השיבוצים.</span>
+                            <a href="/departments-management" class="btn btn-sm btn-dark fw-bold">לניהול מחלקות</a>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- הודעות משוב -->
+            @if (!string.IsNullOrWhiteSpace(feedbackMessage))
+            {
+                <div class="alert @(isError ? "alert-danger" : "alert-success") alert-dismissible fade show shadow-sm mb-4" role="alert">
+                    <strong>@(isError ? "שימי לב:" : "בוצע:")</strong> @feedbackMessage
+                    <button type="button" class="btn-close" @onclick="() => feedbackMessage = null"></button>
+                </div>
+            }
+
+            <!-- סרגל ניווט שבועי + מדדי המחלקה הנבחרת -->
+            <div class="row g-3 mb-4">
+                <div class="col-lg-6">
+                    <div class="sm-dark-card p-3 h-100 d-flex flex-wrap align-items-center justify-content-between gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <button class="btn btn-outline-light btn-sm" @onclick="PreviousWeek" title="שבוע קודם">
+                                <span class="material-symbols-outlined align-middle">chevron_right</span>
+                            </button>
+                            <div class="text-center px-2">
+                                <div class="fw-bold text-white fs-5">
+                                    @currentWeekStart.ToString("dd/MM/yyyy") – @currentWeekStart.AddDays(6).ToString("dd/MM/yyyy")
+                                </div>
+                                <small class="text-info">
+                                    @(IsSingleDepartmentSelected ? $"לוח משמרות מחלקת {selectedDepartment}" : "לוח משמרות כל המחלקות")
+                                </small>
                             </div>
-                            <button type="button" class="btn btn-sm text-secondary border-0" title="שבוע הבא">
-                                <span class="material-symbols-outlined fs-5">chevron_left</span>
+                            <button class="btn btn-outline-light btn-sm" @onclick="NextWeek" title="שבוע הבא">
+                                <span class="material-symbols-outlined align-middle">chevron_left</span>
                             </button>
                         </div>
-                    </div>
 
-                    <div class="col-12 col-md-6 col-lg-4">
-                        <div class="input-group sm-dark-input-group">
-                            <span class="input-group-text">
-                                <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">domain</span>
-                            </span>
-                            <select class="form-select">
-                                <option value="main" style="background-color: #181b25;">סניף תל אביב – מוקד ראשי</option>
-                                <option value="support" style="background-color: #181b25;">מוקד שירות ותמיכה טכנית</option>
-                                <option value="vip" style="background-color: #181b25;">מוקד לקוחות VIP</option>
-                                <option value="logistics" style="background-color: #181b25;">מרכז תפעול ולוגיסטיקה</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div class="col-12 col-md-6 col-lg-3 d-flex justify-content-lg-end">
-                        <div class="d-inline-flex gap-1 p-1 rounded-3" style="background-color: #0a0e17;">
-                            <span class="badge px-3 py-2 rounded-2 d-inline-flex align-items-center gap-1"
-                                  style="background-color: #8083ff; color: #1000a9;">
-                                <span class="material-symbols-outlined" style="font-size: 15px;">view_week</span>
-                                <span>שבועי</span>
-                            </span>
-                            <span class="badge px-2 py-2 d-inline-flex align-items-center gap-1" style="color: #908fa0;">
-                                <span class="material-symbols-outlined" style="font-size: 15px;">view_day</span>
-                                <span>יומי</span>
-                            </span>
-                            <span class="badge px-2 py-2 d-inline-flex align-items-center gap-1" style="color: #908fa0;">
-                                <span class="material-symbols-outlined" style="font-size: 15px;">view_list</span>
-                                <span>רשימה</span>
-                            </span>
-                        </div>
-                    </div>
-                </div>
-            </section>
-
-            @* 4 כרטיסי KPI מרכזיים *@
-            <section class="row g-3 mb-4">
-                <div class="col-6 col-lg-3">
-                    <div class="sm-dark-card d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="small" style="color: #c7c4d7;">סה״כ משמרות מתוכננות</div>
-                            <div class="fs-2 fw-bold text-white mt-1">42</div>
-                        </div>
-                        <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
-                             style="background-color: #262a34; color: #c0c1ff;">
-                            <span class="material-symbols-outlined fs-3">calendar_view_week</span>
-                        </div>
+                        @if (!IsCurrentWeek())
+                        {
+                            <button class="btn btn-sm btn-outline-info" @onclick="GoToCurrentWeek">
+                                חזרה לשבוע הנוכחי
+                            </button>
+                        }
                     </div>
                 </div>
 
-                <div class="col-6 col-lg-3">
-                    <div class="sm-dark-card d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="d-flex align-items-center gap-2">
-                                <span class="small" style="color: #c7c4d7;">מאוישות בהצלחה</span>
-                                <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">90%</span>
+                <div class="col-lg-6">
+                    <div class="row g-2 h-100">
+                        <div class="col-4">
+                            <div class="sm-dark-card p-3 text-center h-100">
+                                <div class="text-white-50 small">משמרות במחלקה</div>
+                                <div class="fs-4 fw-bold text-white">@FilteredWeekShifts.Count</div>
                             </div>
-                            <div class="fs-2 fw-bold mt-1" style="color: #4cd7f6;">38</div>
                         </div>
-                        <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
-                             style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">
-                            <span class="material-symbols-outlined fs-3">how_to_reg</span>
+                        <div class="col-4">
+                            <div class="sm-dark-card p-3 text-center h-100">
+                                <div class="text-white-50 small">תקנים מאוישים</div>
+                                <div class="fs-4 fw-bold text-success">@WeekAssignedCount / @FilteredWeekShifts.Sum(s => s.RequiredWorkers)</div>
+                            </div>
                         </div>
-                    </div>
-                </div>
-
-                <div class="col-6 col-lg-3">
-                    <div class="sm-dark-card d-flex justify-content-between align-items-center"
-                         style="border-color: rgba(255, 180, 171, 0.35);">
-                        <div>
-                            <div class="small fw-semibold" style="color: #ffb4ab;">חסרות איוש / דרוש עובד</div>
-                            <div class="fs-2 fw-bold mt-1" style="color: #ffb4ab;">4</div>
-                        </div>
-                        <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
-                             style="background-color: rgba(147, 0, 10, 0.35); color: #ffb4ab;">
-                            <span class="material-symbols-outlined fs-3">warning</span>
+                        <div class="col-4">
+                            <div class="sm-dark-card p-3 text-center h-100">
+                                <div class="text-white-50 small">משמרות חסרות</div>
+                                <div class="fs-4 fw-bold @(UnderstaffedShiftsCount > 0 ? "text-warning" : "text-info")">@UnderstaffedShiftsCount</div>
+                            </div>
                         </div>
                     </div>
                 </div>
+            </div>
 
-                <div class="col-6 col-lg-3">
-                    <div class="sm-dark-card d-flex justify-content-between align-items-center">
-                        <div>
-                            <div class="small" style="color: #c7c4d7;">אילוצים ובקשות פתוחות</div>
-                            <div class="fs-2 fw-bold mt-1" style="color: #d0bcff;">5</div>
+            @if (isLoading)
+            {
+                <div class="sm-dark-panel p-5 text-center">
+                    <div class="spinner-border text-info mb-3" role="status"></div>
+                    <p class="text-white-50 mb-0">טוען משמרות, מחלקות ועובדים מוסמכים...</p>
+                </div>
+            }
+            else
+            {
+                <div class="row g-4">
+                    <!-- טבלת הלוח השבועי של המחלקה הנבחרת -->
+                    <div class="col-xl-9">
+                        <div class="sm-dark-panel p-3">
+                            <div class="table-responsive">
+                                <table class="table table-dark table-bordered align-middle mb-0 sm-shift-grid">
+                                    <thead>
+                                        <tr class="text-center">
+                                            <th style="min-width: 105px;">סוג משמרת</th>
+                                            @for (int d = 0; d < 7; d++)
+                                            {
+                                                var dayDate = currentWeekStart.AddDays(d);
+                                                bool isToday = dayDate.Date == DateTime.Today;
+                                                <th class="@(isToday ? "border-info text-info" : "")" style="min-width: 165px;">
+                                                    <div>יום @GetHebrewDayName(dayDate.DayOfWeek)</div>
+                                                    <small class="text-white-50">@dayDate.ToString("dd/MM")</small>
+                                                </th>
+                                            }
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var rowType in shiftRowTypes)
+                                        {
+                                            <tr>
+                                                <td class="fw-bold text-center bg-dark">
+                                                    <span class="material-symbols-outlined align-middle text-info d-block mb-1">@GetShiftIcon(rowType)</span>
+                                                    <span>@rowType</span>
+                                                </td>
+
+                                                @for (int d = 0; d < 7; d++)
+                                                {
+                                                    var cellDate = currentWeekStart.AddDays(d);
+                                                    var cellShifts = FilteredWeekShifts
+                                                        .Where(s => s.ShiftDate.Date == cellDate.Date && s.ShiftType == rowType)
+                                                        .OrderBy(s => s.StartTime)
+                                                        .ToList();
+
+                                                    <td class="align-top p-2" style="background: rgba(15, 23, 42, 0.55);">
+                                                        @foreach (var shift in cellShifts)
+                                                        {
+                                                            var shiftAssignments = allAssignments.Where(a => a.ShiftID == shift.Id).ToList();
+                                                            bool isFull = shiftAssignments.Count >= shift.RequiredWorkers;
+                                                            var candidates = GetShiftCandidates(shift, shiftAssignments);
+
+                                                            <div class="p-2 mb-2 rounded border @(isFull ? "border-success bg-success bg-opacity-10" : "border-warning bg-dark")">
+                                                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                                                    <span class="badge bg-info text-dark fw-bold">@shift.Department</span>
+                                                                    <button class="btn btn-sm text-danger p-0 border-0"
+                                                                            title="מחק משמרת"
+                                                                            @onclick="() => DeleteShiftAsync(shift.Id)">
+                                                                        <span class="material-symbols-outlined fs-6">delete</span>
+                                                                    </button>
+                                                                </div>
+
+                                                                <div class="small text-white-50 mb-1">
+                                                                    <span class="material-symbols-outlined align-middle fs-6">schedule</span>
+                                                                    @shift.StartTime.ToString(@"hh\:mm") - @shift.EndTime.ToString(@"hh\:mm")
+                                                                </div>
+
+                                                                <div class="small fw-bold mb-2 @(isFull ? "text-success" : "text-warning")">
+                                                                    איוש: @shiftAssignments.Count / @shift.RequiredWorkers
+                                                                </div>
+
+                                                                <!-- רשימת המשובצים למשמרת -->
+                                                                @foreach (var assign in shiftAssignments)
+                                                                {
+                                                                    var emp = branchEmployees.FirstOrDefault(u => u.Id == assign.UserID);
+                                                                    string empName = emp != null
+                                                                        ? (string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName)
+                                                                        : $"עובד #{assign.UserID}";
+
+                                                                    <div class="d-flex justify-content-between align-items-center bg-secondary bg-opacity-25 rounded px-2 py-1 mb-1 small">
+                                                                        <span class="text-white text-truncate">@empName</span>
+                                                                        <button class="btn btn-sm text-warning p-0 border-0 ms-1"
+                                                                                title="הסר שיבוץ"
+                                                                                @onclick="() => RemoveAssignmentAsync(assign.AssignmentID)">
+                                                                            ✕
+                                                                        </button>
+                                                                    </div>
+                                                                }
+
+                                                                <!-- בחירת עובד מוסמך למחלקה לשיבוץ -->
+                                                                @if (!isFull)
+                                                                {
+                                                                    <select class="form-select form-select-sm bg-dark text-white border-secondary mt-1"
+                                                                            @onchange="(e) => OnEmployeeSelectedAsync(shift, e)">
+                                                                        <option value="0">+ שבץ עובד ל@(shift.Department)...</option>
+                                                                        @foreach (var cand in candidates)
+                                                                        {
+                                                                            <option value="@cand.Employee.Id" disabled="@cand.IsBlocked">
+                                                                                @cand.DisplayLabel
+                                                                            </option>
+                                                                        }
+                                                                    </select>
+
+                                                                    @if (candidates.Count == 0)
+                                                                    {
+                                                                        <small class="text-danger d-block mt-1" style="font-size: 0.75rem;">
+                                                                            אין עובדים פנויים המוסמכים למחלקת @shift.Department
+                                                                        </small>
+                                                                    }
+                                                                }
+                                                            </div>
+                                                        }
+
+                                                        <!-- כפתור הוספה מהירה ישירות למשבצת ולמחלקה שנבחרה -->
+                                                        <button type="button"
+                                                                class="btn btn-sm btn-outline-secondary w-100 py-1 text-white-50"
+                                                                title="הוסף משמרת @rowType ביום @GetHebrewDayName(cellDate.DayOfWeek)"
+                                                                @onclick="() => QuickOpenCreate(cellDate, rowType)">
+                                                            + הוסף @(IsSingleDepartmentSelected ? selectedDepartment : "")
+                                                        </button>
+                                                    </td>
+                                                }
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
-                        <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
-                             style="background-color: rgba(87, 27, 193, 0.35); color: #d0bcff;">
-                            <span class="material-symbols-outlined fs-3">rule</span>
+                    </div>
+
+                    <!-- פאנל צד: צוות מוסמך למחלקה + אילוצי השבוע -->
+                    <div class="col-xl-3">
+                        <div class="sm-dark-panel p-3 mb-4">
+                            <h5 class="fw-bold text-white mb-3 d-flex align-items-center gap-2">
+                                <span class="material-symbols-outlined text-info">group</span>
+                                <span>@(IsSingleDepartmentSelected ? $"צוות מוסמך: {selectedDepartment}" : "כל צוות הסניף")</span>
+                            </h5>
+
+                            @if (SelectedDepartmentQualifiedEmployees.Count == 0)
+                            {
+                                <p class="text-warning small mb-0">
+                                    לא נמצאו עובדים שמוגדרים כמוסמכים למחלקת <strong>@selectedDepartment</strong>.
+                                    ניתן לשייך עובדים למחלקה במסך ניהול העובדים.
+                                </p>
+                            }
+                            else
+                            {
+                                <div class="d-flex flex-column gap-2">
+                                    @foreach (var emp in SelectedDepartmentQualifiedEmployees)
+                                    {
+                                        string displayName = string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName;
+                                        int deptShiftsThisWeek = FilteredWeekShifts
+                                            .Count(s => allAssignments.Any(a => a.ShiftID == s.Id && a.UserID == emp.Id));
+
+                                        <div class="sm-dark-card p-2 d-flex justify-content-between align-items-center">
+                                            <div>
+                                                <div class="fw-bold text-white small">@displayName</div>
+                                                <small class="text-white-50">@emp.Username</small>
+                                            </div>
+                                            <span class="badge bg-info text-dark">
+                                                @deptShiftsThisWeek משמרות
+                                            </span>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <!-- אילוצי עובדים רלוונטיים לשבוע -->
+                        <div class="sm-dark-panel p-3">
+                            <h5 class="fw-bold text-white mb-3 d-flex align-items-center justify-content-between">
+                                <span>
+                                    <span class="material-symbols-outlined align-middle text-warning me-1">event_busy</span>
+                                    אילוצי השבוע
+                                </span>
+                                @if (PendingConstraintsCount > 0)
+                                {
+                                    <span class="badge bg-warning text-dark">@PendingConstraintsCount ממתינים</span>
+                                }
+                            </h5>
+
+                            @if (FilteredWeekConstraints.Count == 0)
+                            {
+                                <p class="text-white-50 small mb-0">אין אילוצים רשומים לשבוע זה עבור צוות המחלקה.</p>
+                            }
+                            else
+                            {
+                                <div class="d-flex flex-column gap-2">
+                                    @foreach (var c in FilteredWeekConstraints)
+                                    {
+                                        <div class="sm-dark-card p-2 border border-secondary">
+                                            <div class="d-flex justify-content-between align-items-center">
+                                                <strong class="text-white small">@c.UserName</strong>
+                                                <small class="text-info">@c.ConstraintDate.ToString("dd/MM")</small>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(c.Reason))
+                                            {
+                                                <div class="text-white-50 small my-1">@c.Reason</div>
+                                            }
+                                            <div class="d-flex justify-content-between align-items-center mt-1">
+                                                <span class="badge @(c.Status == "Approved" ? "bg-danger" : c.Status == "Rejected" ? "bg-secondary" : "bg-warning text-dark")">
+                                                    @(c.Status == "Approved" ? "אושר (חסום)" : c.Status == "Rejected" ? "נדחה" : "ממתין")
+                                                </span>
+                                                @if (c.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase))
+                                                {
+                                                    <div class="btn-group btn-group-sm">
+                                                        <button class="btn btn-success py-0 px-2" @onclick='() => UpdateConstraintStatusAsync(c, "Approved")'>אשר</button>
+                                                        <button class="btn btn-outline-danger py-0 px-2" @onclick='() => UpdateConstraintStatusAsync(c, "Rejected")'>דחה</button>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            }
                         </div>
                     </div>
                 </div>
-            </section>
-
-            @* מטריצת שיבוצים שבועית 7 ימים (ראשון - שבת) *@
-            <section class="sm-dark-panel p-3">
-                <div class="table-responsive">
-                    <table class="table table-borderless align-top mb-0" style="min-width: 1200px; border-collapse: separate; border-spacing: 8px;">
-                        <thead>
-                            <tr>
-                                <th class="rounded-3 p-3 align-middle" style="width: 165px; background-color: #262a34; color: #dfe2ef;">
-                                    <div class="d-flex align-items-center gap-2 small fw-bold">
-                                        <span class="material-symbols-outlined fs-5" style="color: #908fa0;">layers</span>
-                                        <span>משמרת \ יום</span>
-                                    </div>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold text-white">ראשון</div>
-                                    <small style="color: #908fa0;">27 אוקטובר</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold text-white">שני</div>
-                                    <small style="color: #908fa0;">28 אוקטובר</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold text-white">שלישי</div>
-                                    <small style="color: #908fa0;">29 אוקטובר</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: rgba(128, 131, 255, 0.25); border: 1px solid rgba(192, 193, 255, 0.3);">
-                                    <div class="fw-bold" style="color: #c0c1ff;">רביעי</div>
-                                    <small style="color: #e1e0ff;">30 אוקטובר (היום)</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold text-white">חמישי</div>
-                                    <small style="color: #908fa0;">31 אוקטובר</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold" style="color: #c7c4d7;">שישי</div>
-                                    <small style="color: #4cd7f6;">01 נוב׳ • מקוצר</small>
-                                </th>
-                                <th class="rounded-3 p-2 text-center" style="background-color: #0a0e17;">
-                                    <div class="fw-bold" style="color: #c7c4d7;">שבת</div>
-                                    <small style="color: #d0bcff;">02 נוב׳ • כוננות</small>
-                                </th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @* שורה 1: משמרת בוקר *@
-                            <tr>
-                                <td class="rounded-3 p-3" style="background-color: #1c1f29;">
-                                    <div class="d-flex align-items-center gap-1 fw-bold text-white mb-1">
-                                        <span class="material-symbols-outlined fs-5" style="color: #c0c1ff;">light_mode</span>
-                                        <span>משמרת בוקר</span>
-                                    </div>
-                                    <div class="small mb-2" style="color: #4cd7f6;">08:00 - 16:30</div>
-                                    <span class="badge rounded-2" style="background-color: #31353f; color: #c7c4d7;">דרישה: 3 עובדים</span>
-                                </td>
-
-                                @* ראשון בוקר *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">3/3 מאויש</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex justify-content-between align-items-center" style="background-color: #0a0e17;">
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #c0c1ff; color: #1000a9;">דב</span>
-                                                <div class="lh-1">
-                                                    <div class="small fw-semibold text-white">דן בן-דוד</div>
-                                                    <small style="color: #c0c1ff; font-size: 0.65rem;">אחמ״ש</small>
-                                                </div>
-                                            </div>
-                                            <span class="material-symbols-outlined" style="font-size: 14px; color: #c0c1ff;">star</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #571bc1; color: #c4abff;">שכ</span>
-                                            <span class="small text-white">שירה כהן</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">נג</span>
-                                            <span class="small text-white">נועה גולן</span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                @* שני בוקר *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">3/3 מאויש</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex justify-content-between align-items-center" style="background-color: #0a0e17;">
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #c0c1ff; color: #1000a9;">רק</span>
-                                                <div class="lh-1">
-                                                    <div class="small fw-semibold text-white">רועי קליין</div>
-                                                    <small style="color: #c0c1ff; font-size: 0.65rem;">אחמ״ש</small>
-                                                </div>
-                                            </div>
-                                            <span class="material-symbols-outlined" style="font-size: 14px; color: #c0c1ff;">star</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">אמ</span>
-                                            <span class="small text-white">איתי מזרחי</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">לש</span>
-                                            <span class="small text-white">לירון שפירא</span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                @* שלישי בוקר *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">3/3 מאויש</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex justify-content-between align-items-center" style="background-color: #0a0e17;">
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #c0c1ff; color: #1000a9;">דב</span>
-                                                <div class="lh-1">
-                                                    <div class="small fw-semibold text-white">דן בן-דוד</div>
-                                                    <small style="color: #c0c1ff; font-size: 0.65rem;">אחמ״ש</small>
-                                                </div>
-                                            </div>
-                                            <span class="material-symbols-outlined" style="font-size: 14px; color: #c0c1ff;">star</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">הב</span>
-                                            <span class="small text-white">הגר ברק</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">טפ</span>
-                                            <span class="small text-white">טל פרידמן</span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                @* רביעי בוקר (היום) *@
-                                <td class="rounded-3 p-2" style="background-color: #262a34; border: 1px solid rgba(128, 131, 255, 0.35);">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.35); color: #4cd7f6; font-size: 0.7rem;">3/3 פעיל עכשיו</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex justify-content-between align-items-center" style="background-color: #0a0e17;">
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #c0c1ff; color: #1000a9;">רק</span>
-                                                <div class="lh-1">
-                                                    <div class="small fw-semibold text-white">רועי קליין</div>
-                                                    <small style="color: #c0c1ff; font-size: 0.65rem;">אחמ״ש</small>
-                                                </div>
-                                            </div>
-                                            <span class="material-symbols-outlined" style="font-size: 14px; color: #c0c1ff;">star</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">שכ</span>
-                                            <span class="small text-white">שירה כהן</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">עא</span>
-                                            <span class="small text-white">עומר אלוני</span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                @* חמישי בוקר (חסר עובד!) *@
-                                <td class="rounded-3 p-2" style="background-color: rgba(147, 0, 10, 0.25); border: 1px solid rgba(255, 180, 171, 0.35);">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill fw-bold" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab; font-size: 0.7rem;">2/3 חסר עובד!</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex justify-content-between align-items-center" style="background-color: #0a0e17;">
-                                            <div class="d-flex align-items-center gap-2">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #c0c1ff; color: #1000a9;">דב</span>
-                                                <div class="lh-1">
-                                                    <div class="small fw-semibold text-white">דן בן-דוד</div>
-                                                    <small style="color: #c0c1ff; font-size: 0.65rem;">אחמ״ש</small>
-                                                </div>
-                                            </div>
-                                            <span class="material-symbols-outlined" style="font-size: 14px; color: #c0c1ff;">star</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">נג</span>
-                                            <span class="small text-white">נועה גולן</span>
-                                        </div>
-                                        <button type="button" class="btn btn-sm w-100 fw-bold rounded-2 mt-1 d-flex align-items-center justify-content-center gap-1"
-                                                style="background-color: #ffb4ab; color: #690005; font-size: 0.75rem;">
-                                            <span class="material-symbols-outlined" style="font-size: 15px;">person_add</span>
-                                            <span>שבץ עובד מהיר</span>
-                                        </button>
-                                    </div>
-                                </td>
-
-                                @* שישי בוקר *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">2/2 מקוצרת</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">טפ</span>
-                                            <span class="small text-white">טל פרידמן</span>
-                                        </div>
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">אל</span>
-                                            <span class="small text-white">אליאור לוי</span>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                @* שבת כוננות *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill" style="background-color: rgba(87, 27, 193, 0.45); color: #e9ddff; font-size: 0.7rem;">1/1 כוננות</span>
-                                    </div>
-                                    <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                        <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #571bc1; color: #c4abff;">דש</span>
-                                        <span class="small text-white">דוד שלום</span>
-                                    </div>
-                                </td>
-                            </tr>
-
-                            @* שורה 2: משמרת ערב *@
-                            <tr>
-                                <td class="rounded-3 p-3" style="background-color: #1c1f29;">
-                                    <div class="d-flex align-items-center gap-1 fw-bold text-white mb-1">
-                                        <span class="material-symbols-outlined fs-5" style="color: #d0bcff;">dark_mode</span>
-                                        <span>משמרת ערב</span>
-                                    </div>
-                                    <div class="small mb-2" style="color: #d0bcff;">16:00 - 00:00</div>
-                                    <span class="badge rounded-2" style="background-color: #31353f; color: #c7c4d7;">דרישה: 2 עובדים</span>
-                                </td>
-
-                                @* ראשון ערב (חסר עובד!) *@
-                                <td class="rounded-3 p-2" style="background-color: rgba(147, 0, 10, 0.25); border: 1px solid rgba(255, 180, 171, 0.35);">
-                                    <div class="d-flex justify-content-between align-items-center mb-2">
-                                        <span class="badge rounded-pill fw-bold" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab; font-size: 0.7rem;">1/2 חסר עובד!</span>
-                                    </div>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 d-flex align-items-center gap-2" style="background-color: #0a0e17;">
-                                            <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 24px; height: 24px; font-size: 0.65rem; background-color: #31353f; color: #dfe2ef;">תכ</span>
-                                            <span class="small text-white">תומר כהן</span>
-                                        </div>
-                                        <button type="button" class="btn btn-sm w-100 fw-bold rounded-2 mt-1 d-flex align-items-center justify-content-center gap-1"
-                                                style="background-color: #ffb4ab; color: #690005; font-size: 0.75rem;">
-                                            <span class="material-symbols-outlined" style="font-size: 15px;">person_add</span>
-                                            <span>שבץ עובד מהיר</span>
-                                        </button>
-                                    </div>
-                                </td>
-
-                                @* שני - שבת ערב (מאוישים) *@
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <span class="badge rounded-pill mb-2" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">2/2 מאויש</span>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">מיכל אברהם</div>
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">עומר אלוני</div>
-                                    </div>
-                                </td>
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <span class="badge rounded-pill mb-2" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">2/2 מאויש</span>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">איתי ברנע</div>
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">שירה כהן</div>
-                                    </div>
-                                </td>
-                                <td class="rounded-3 p-2" style="background-color: #262a34; border: 1px solid rgba(128, 131, 255, 0.35);">
-                                    <span class="badge rounded-pill mb-2" style="background-color: rgba(0, 158, 185, 0.35); color: #4cd7f6; font-size: 0.7rem;">2/2 מתוכנן</span>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">נועה גולן</div>
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">דניאל לוי</div>
-                                    </div>
-                                </td>
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <span class="badge rounded-pill mb-2" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">2/2 מאויש</span>
-                                    <div class="d-flex flex-column gap-1">
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">תומר כהן</div>
-                                        <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">לירון שפירא</div>
-                                    </div>
-                                </td>
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <span class="badge rounded-pill mb-2" style="background-color: #262a34; color: #908fa0; font-size: 0.7rem;">סגור</span>
-                                    <div class="small fst-italic" style="color: #908fa0;">אין פעילות ערב</div>
-                                </td>
-                                <td class="rounded-3 p-2" style="background-color: #1c1f29;">
-                                    <span class="badge rounded-pill mb-2" style="background-color: rgba(87, 27, 193, 0.45); color: #e9ddff; font-size: 0.7rem;">1/1 מוצ״ש</span>
-                                    <div class="rounded-2 p-2 small text-white" style="background-color: #0a0e17;">רועי קליין</div>
-                                </td>
-                            </tr>
-                        </tbody>
-                    </table>
-                </div>
-            </section>
-
+            }
         </div>
+
+        <!-- חלונית יצירת משמרת חדשה (ממוקדת למחלקה שנבחרה) -->
+        @if (showCreateForm)
+        {
+            <div class="modal fade show d-block" tabindex="-1" style="background: rgba(0,0,0,0.75);">
+                <div class="modal-dialog modal-dialog-centered">
+                    <div class="modal-content bg-dark text-white border border-info shadow-lg">
+                        <div class="modal-header border-secondary">
+                            <h5 class="modal-title fw-bold">
+                                <span class="material-symbols-outlined align-middle text-info me-1">add_task</span>
+                                @(IsSingleDepartmentSelected ? $"יצירת משמרת חדשה — מחלקת {selectedDepartment}" : "יצירת משמרת חדשה")
+                            </h5>
+                            <button type="button" class="btn-close btn-close-white" @onclick="() => showCreateForm = false"></button>
+                        </div>
+
+                        <div class="modal-body">
+                            <!-- בחירת מחלקה (ננעלת אוטומטית למחלקה הפעילה אם נבחרה כרטסת מחלקה) -->
+                            <div class="mb-3">
+                                <label class="form-label fw-bold text-info">מחלקת עבודה:</label>
+                                @if (IsSingleDepartmentSelected)
+                                {
+                                    <div class="form-control bg-secondary bg-opacity-25 text-white border-info fw-bold d-flex justify-content-between align-items-center">
+                                        <span>@selectedDepartment</span>
+                                        <span class="badge bg-info text-dark">מחלקה פעילה</span>
+                                    </div>
+                                }
+                                else if (availableDepartments.Count > 0)
+                                {
+                                    <select class="form-select bg-dark text-white border-secondary" @bind="newShift.Department">
+                                        <option value="">-- בחרי מחלקה --</option>
+                                        @foreach (var dept in availableDepartments)
+                                        {
+                                            <option value="@dept">@dept</option>
+                                        }
+                                    </select>
+                                }
+                                else
+                                {
+                                    <input type="text" class="form-control bg-dark text-white border-secondary"
+                                           @bind="newShift.Department" placeholder="לדוגמה: משרד, שער..." />
+                                }
+                            </div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-md-6">
+                                    <label class="form-label">תאריך המשמרת:</label>
+                                    <input type="date" class="form-control bg-dark text-white border-secondary"
+                                           @bind="newShiftDate" />
+                                </div>
+                                <div class="col-md-6">
+                                    <label class="form-label">סוג משמרת:</label>
+                                    <select class="form-select bg-dark text-white border-secondary" @bind="newShift.ShiftType">
+                                        @foreach (var t in shiftRowTypes)
+                                        {
+                                            <option value="@t">@t</option>
+                                        }
+                                    </select>
+                                </div>
+                            </div>
+
+                            <div class="row g-3 mb-3">
+                                <div class="col-md-4">
+                                    <label class="form-label">שעת התחלה:</label>
+                                    <input type="time" class="form-control bg-dark text-white border-secondary"
+                                           value="@newStartTimeStr"
+                                           @onchange="e => newStartTimeStr = e.Value?.ToString() ?? newStartTimeStr" />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">שעת סיום:</label>
+                                    <input type="time" class="form-control bg-dark text-white border-secondary"
+                                           value="@newEndTimeStr"
+                                           @onchange="e => newEndTimeStr = e.Value?.ToString() ?? newEndTimeStr" />
+                                </div>
+                                <div class="col-md-4">
+                                    <label class="form-label">כמות עובדים:</label>
+                                    <input type="number" min="1" max="50" class="form-control bg-dark text-white border-secondary"
+                                           @bind="newShift.RequiredWorkers" />
+                                </div>
+                            </div>
+
+                            <div class="form-check form-switch mb-2">
+                                <input class="form-check-input" type="checkbox" id="repeatSwitch" @bind="repeatForNextWeeks" />
+                                <label class="form-check-label" for="repeatSwitch">
+                                    צור משמרת קבועה גם לשבועות הבאים
+                                </label>
+                            </div>
+
+                            @if (repeatForNextWeeks)
+                            {
+                                <div class="mt-2">
+                                    <label class="form-label small text-white-50">מספר שבועות ליצירה:</label>
+                                    <input type="number" min="2" max="12" class="form-control form-control-sm bg-dark text-white border-secondary"
+                                           @bind="weeksToRepeat" />
+                                </div>
+                            }
+                        </div>
+
+                        <div class="modal-footer border-secondary">
+                            <button type="button" class="btn btn-outline-light" @onclick="() => showCreateForm = false">ביטול</button>
+                            <button type="button" class="btn btn-primary fw-bold px-4" @onclick="CreateShiftAsync" disabled="@isSaving">
+                                @(isSaving ? "שומר..." : $"שמור משמרת ל{(IsSingleDepartmentSelected ? selectedDepartment : newShift.Department)}")
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
     </div>
 }
 
 @code {
-    // דגל המציין האם המשתמש מורשה לצפות בלוח השיבוצים
     private bool isAuthorized = false;
+    private bool isLoading = true;
+    private bool isSaving = false;
+    private bool showCreateForm = false;
+    private bool isError = false;
+    private bool isInitialLoad = true;
+    private string? feedbackMessage;
 
-    protected override void OnInitialized()
+    private string currentBranchName = "מקום העבודה שלי";
+    private DateTime currentWeekStart;
+    private string selectedDepartment = "ALL";
+
+    private List<Shift> allBranchShifts = new();
+    private List<User> branchEmployees = new();
+    private List<ScheduleAssignment> allAssignments = new();
+    private List<Department> branchDepartments = new();
+    private List<AvailabilityItemDto> allAvailabilities = new();
+    private List<ConstraintItemDto> allConstraints = new();
+    private List<string> availableDepartments = new();
+    private readonly List<string> shiftRowTypes = new() { "בוקר", "צהריים", "ערב", "לילה", "כוננות" };
+
+    private Shift newShift = new();
+    private DateTime newShiftDate = DateTime.Today;
+    private string newStartTimeStr = "08:00";
+    private string newEndTimeStr = "16:00";
+    private bool repeatForNextWeeks = false;
+    private int weeksToRepeat = 4;
+
+    private bool IsSingleDepartmentSelected => !string.IsNullOrWhiteSpace(selectedDepartment) && selectedDepartment != "ALL";
+
+    private List<Shift> FilteredWeekShifts => allBranchShifts
+        .Where(s => s.ShiftDate.Date >= currentWeekStart.Date && s.ShiftDate.Date <= currentWeekStart.AddDays(6).Date)
+        .Where(s => selectedDepartment == "ALL" || s.Department == selectedDepartment)
+        .ToList();
+
+    private List<User> SelectedDepartmentQualifiedEmployees
     {
-        // בדיקת התחברות: אם המשתמש לא מחובר, הפניה לדף הכניסה
+        get
+        {
+            if (!IsSingleDepartmentSelected)
+                return branchEmployees;
+
+            var matchedDept = branchDepartments.FirstOrDefault(d =>
+                d.Name.Trim().Equals(selectedDepartment.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            if (matchedDept == null)
+                return branchEmployees;
+
+            return branchEmployees
+                .Where(emp => emp.AllowedDepartmentIds != null && emp.AllowedDepartmentIds.Contains(matchedDept.Id))
+                .ToList();
+        }
+    }
+
+    private int WeekAssignedCount => FilteredWeekShifts
+        .Sum(s => allAssignments.Count(a => a.ShiftID == s.Id));
+
+    private int UnderstaffedShiftsCount => FilteredWeekShifts
+        .Count(s => allAssignments.Count(a => a.ShiftID == s.Id) < s.RequiredWorkers);
+
+    private List<ConstraintItemDto> FilteredWeekConstraints => allConstraints
+        .Where(c => c.ConstraintDate.Date >= currentWeekStart.Date && c.ConstraintDate.Date <= currentWeekStart.AddDays(6).Date)
+        .Where(c => SelectedDepartmentQualifiedEmployees.Any(e => e.Id == c.UserId))
+        .OrderBy(c => c.ConstraintDate)
+        .ThenBy(c => c.UserName)
+        .ToList();
+
+    private int PendingConstraintsCount => FilteredWeekConstraints
+        .Count(c => c.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase));
+
+    protected override async Task OnInitializedAsync()
+    {
         if (!Session.IsLoggedIn)
         {
             Navigation.NavigateTo("/login");
             return;
         }
 
-        // בדיקת הרשאה: רק מנהל מערכת (RoleId == 1) או מנהל משמרת (RoleId == 3) מורשים להיכנס
-        if (Session.RoleId != 1 && Session.RoleId != 3)
+        if (Session.RoleId != 1 && Session.RoleId != 3 && Session.RoleId != 4)
         {
             Navigation.NavigateTo("/access-denied");
             return;
         }
 
         isAuthorized = true;
+        currentWeekStart = GetStartOfWeek(DateTime.Today);
+        await LoadDataAsync();
+    }
+
+    private void SelectDepartment(string deptName)
+    {
+        selectedDepartment = deptName;
+        feedbackMessage = null;
+    }
+
+    private async Task LoadDataAsync()
+    {
+        isLoading = true;
+        try
+        {
+            int myBranchId = Session.BranchId > 0 ? Session.BranchId : 1;
+
+            var branches = await Http.GetFromJsonAsync<List<Branch>>("api/Branch");
+            var myBranch = branches?.FirstOrDefault(b => b.Id == myBranchId);
+            if (myBranch != null)
+            {
+                currentBranchName = myBranch.Name;
+            }
+
+            branchDepartments = await Http.GetFromJsonAsync<List<Department>>($"api/Department/branch/{myBranchId}") ?? new();
+
+            var shifts = await Http.GetFromJsonAsync<List<Shift>>("api/Shift") ?? new();
+            allBranchShifts = shifts.Where(s => s.BranchId == myBranchId).ToList();
+
+            var users = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+            branchEmployees = users.Where(u => u.BranchId == myBranchId && u.IsActive).ToList();
+
+            allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+
+            try
+            {
+                allAvailabilities = await Http.GetFromJsonAsync<List<AvailabilityItemDto>>("api/Availability") ?? new();
+            }
+            catch
+            {
+                allAvailabilities = new();
+            }
+
+            try
+            {
+                allConstraints = await Http.GetFromJsonAsync<List<ConstraintItemDto>>("api/Constraint") ?? new();
+            }
+            catch
+            {
+                allConstraints = new();
+            }
+
+            availableDepartments = branchDepartments
+                .Select(d => d.Name)
+                .Union(allBranchShifts.Select(s => s.Department).Where(d => !string.IsNullOrWhiteSpace(d)))
+                .Distinct()
+                .OrderBy(d => d)
+                .ToList();
+
+            // בטעינה ראשונה: בוחר אוטומטית את המחלקה הראשונה כדי לעבוד מיד בצורה ממוקדת
+            if (isInitialLoad && availableDepartments.Count > 0)
+            {
+                selectedDepartment = availableDepartments[0];
+                isInitialLoad = false;
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בטעינת נתוני המשמרות והשיבוצים: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private List<ShiftCandidate> GetShiftCandidates(Shift shift, List<ScheduleAssignment> shiftAssignments)
+    {
+        var matchedDept = branchDepartments.FirstOrDefault(d =>
+            d.Name.Trim().Equals(shift.Department?.Trim(), StringComparison.OrdinalIgnoreCase));
+
+        var qualifiedEmployees = branchEmployees
+            .Where(emp => !shiftAssignments.Any(a => a.UserID == emp.Id))
+            .Where(emp => matchedDept == null ||
+                          (emp.AllowedDepartmentIds != null && emp.AllowedDepartmentIds.Contains(matchedDept.Id)))
+            .ToList();
+
+        var candidates = new List<ShiftCandidate>();
+
+        foreach (var emp in qualifiedEmployees)
+        {
+            string baseName = string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName;
+
+            var constraint = allConstraints.FirstOrDefault(c =>
+                c.UserId == emp.Id && c.ConstraintDate.Date == shift.ShiftDate.Date);
+
+            var avail = allAvailabilities.FirstOrDefault(a =>
+                a.UserId == emp.Id &&
+                a.AvailableDate.Date == shift.ShiftDate.Date &&
+                a.ShiftType.Trim().Equals(shift.ShiftType.Trim(), StringComparison.OrdinalIgnoreCase));
+
+            bool isApprovedConstraint = constraint != null && constraint.Status.Equals("Approved", StringComparison.OrdinalIgnoreCase);
+            bool isPendingConstraint = constraint != null && constraint.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase);
+            bool isPreferredAvailable = avail != null && avail.IsAvailable;
+
+            string label;
+            if (isApprovedConstraint)
+            {
+                label = $"⛔ {baseName} — חסום (אילוץ מאושר)";
+            }
+            else if (isPendingConstraint)
+            {
+                label = $"⚠️ {baseName} — אילוץ ממתין לאישור";
+            }
+            else if (isPreferredAvailable)
+            {
+                label = $"✅ {baseName} — זמין למשמרת";
+            }
+            else
+            {
+                label = $"• {baseName} — לא הגיש זמינות";
+            }
+
+            candidates.Add(new ShiftCandidate
+            {
+                Employee = emp,
+                IsBlocked = isApprovedConstraint,
+                IsPendingConstraint = isPendingConstraint,
+                IsPreferredAvailable = isPreferredAvailable,
+                DisplayLabel = label
+            });
+        }
+
+        return candidates
+            .OrderBy(c => c.IsBlocked ? 2 : (c.IsPendingConstraint ? 1 : 0))
+            .ThenByDescending(c => c.IsPreferredAvailable)
+            .ThenBy(c => c.DisplayLabel)
+            .ToList();
+    }
+
+    private async Task OnEmployeeSelectedAsync(Shift shift, ChangeEventArgs e)
+    {
+        if (int.TryParse(e.Value?.ToString(), out int userId) && userId > 0)
+        {
+            await AssignEmployeeToShiftAsync(shift, userId);
+        }
+    }
+
+    private async Task AssignEmployeeToShiftAsync(Shift shift, int userId)
+    {
+        if (userId <= 0) return;
+
+        try
+        {
+            var assignment = new ScheduleAssignment
+            {
+                UserID = userId,
+                ShiftID = shift.Id,
+                AssignmentDate = shift.ShiftDate,
+                Status = "Approved"
+            };
+
+            var response = await Http.PostAsJsonAsync("api/ScheduleAssignment", assignment);
+            if (response.IsSuccessStatusCode)
+            {
+                isError = false;
+                feedbackMessage = $"העובד שובץ למשמרת במחלקת {shift.Department} בהצלחה!";
+                allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = "לא ניתן היה לשבץ את העובד (ייתכן שכבר משובץ למשמרת זו).";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בשיבוץ העובד: {ex.Message}";
+        }
+    }
+
+    private async Task RemoveAssignmentAsync(int assignmentId)
+    {
+        try
+        {
+            var response = await Http.DeleteAsync($"api/ScheduleAssignment/{assignmentId}");
+            if (response.IsSuccessStatusCode)
+            {
+                isError = false;
+                feedbackMessage = "השיבוץ הוסר מהמשמרת.";
+                allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בהסרת השיבוץ: {ex.Message}";
+        }
+    }
+
+    private async Task UpdateConstraintStatusAsync(ConstraintItemDto constraint, string newStatus)
+    {
+        try
+        {
+            var response = await Http.PutAsJsonAsync($"api/Constraint/{constraint.Id}/status", newStatus);
+            if (response.IsSuccessStatusCode)
+            {
+                constraint.Status = newStatus;
+                isError = false;
+                feedbackMessage = newStatus == "Approved"
+                    ? $"האילוץ של {constraint.UserName} אושר והעובד נחסם לשיבוץ ביום זה."
+                    : $"האילוץ של {constraint.UserName} נדחה.";
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = "עדכון סטטוס האילוץ נכשל בשרת.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בעדכון האילוץ: {ex.Message}";
+        }
+    }
+
+    // שיבוץ אוטומטי ממוקד למחלקה שנבחרה (תוך מניעת שיבוץ כפול של עובד באותו יום גם במחלקות אחרות)
+    private async Task AutoScheduleWeekAsync()
+    {
+        isSaving = true;
+        feedbackMessage = null;
+
+        try
+        {
+            int newAssignmentsCount = 0;
+            var allWeekShiftIds = allBranchShifts
+                .Where(s => s.ShiftDate.Date >= currentWeekStart.Date && s.ShiftDate.Date <= currentWeekStart.AddDays(6).Date)
+                .Select(s => s.Id)
+                .ToHashSet();
+
+            var weeklyLoad = branchEmployees.ToDictionary(
+                e => e.Id,
+                e => allAssignments.Count(a => a.UserID == e.Id && allWeekShiftIds.Contains(a.ShiftID))
+            );
+
+            var orderedShifts = FilteredWeekShifts
+                .OrderBy(s => s.ShiftDate)
+                .ThenBy(s => s.StartTime)
+                .ToList();
+
+            foreach (var shift in orderedShifts)
+            {
+                var currentShiftAssignments = allAssignments.Where(a => a.ShiftID == shift.Id).ToList();
+                int missingSlots = shift.RequiredWorkers - currentShiftAssignments.Count;
+                if (missingSlots <= 0)
+                    continue;
+
+                var sameDayShiftIds = allBranchShifts
+                    .Where(s => s.ShiftDate.Date == shift.ShiftDate.Date)
+                    .Select(s => s.Id)
+                    .ToHashSet();
+
+                var alreadyWorkingToday = allAssignments
+                    .Where(a => sameDayShiftIds.Contains(a.ShiftID))
+                    .Select(a => a.UserID)
+                    .ToHashSet();
+
+                var eligible = GetShiftCandidates(shift, currentShiftAssignments)
+                    .Where(c => !c.IsBlocked && !c.IsPendingConstraint)
+                    .Where(c => !alreadyWorkingToday.Contains(c.Employee.Id))
+                    .OrderByDescending(c => c.IsPreferredAvailable)
+                    .ThenBy(c => weeklyLoad.GetValueOrDefault(c.Employee.Id, 0))
+                    .Take(missingSlots)
+                    .ToList();
+
+                foreach (var chosen in eligible)
+                {
+                    var assignment = new ScheduleAssignment
+                    {
+                        UserID = chosen.Employee.Id,
+                        ShiftID = shift.Id,
+                        AssignmentDate = shift.ShiftDate,
+                        Status = "Approved"
+                    };
+
+                    var response = await Http.PostAsJsonAsync("api/ScheduleAssignment", assignment);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        newAssignmentsCount++;
+                        weeklyLoad[chosen.Employee.Id] = weeklyLoad.GetValueOrDefault(chosen.Employee.Id, 0) + 1;
+                        alreadyWorkingToday.Add(chosen.Employee.Id);
+                        allAssignments.Add(assignment);
+                    }
+                }
+            }
+
+            allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+
+            if (newAssignmentsCount > 0)
+            {
+                isError = false;
+                string targetLabel = IsSingleDepartmentSelected ? $"במחלקת {selectedDepartment}" : "בכל המחלקות";
+                feedbackMessage = $"השיבוץ האוטומטי הושלם! שובצו {newAssignmentsCount} תקנים {targetLabel} לפי הסמכה, זמינות והוגנות.";
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = "לא נמצאו עובדים מוסמכים ופנויים נוספים לשיבוץ אוטומטי במחלקה זו.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בשיבוץ האוטומטי: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void OpenCreateModal()
+    {
+        string defaultDept = IsSingleDepartmentSelected
+            ? selectedDepartment
+            : (availableDepartments.Count > 0 ? availableDepartments[0] : string.Empty);
+
+        newShift = new Shift
+        {
+            BranchId = Session.BranchId > 0 ? Session.BranchId : 1,
+            ShiftType = "בוקר",
+            Department = defaultDept,
+            RequiredWorkers = 2
+        };
+        newShiftDate = currentWeekStart.Date >= DateTime.Today ? currentWeekStart.Date : DateTime.Today;
+        newStartTimeStr = "08:00";
+        newEndTimeStr = "16:00";
+        repeatForNextWeeks = false;
+        weeksToRepeat = 4;
+        showCreateForm = true;
+    }
+
+    private void QuickOpenCreate(DateTime date, string shiftType)
+    {
+        OpenCreateModal();
+        newShiftDate = date;
+        newShift.ShiftType = shiftType;
+
+        if (shiftType == "צהריים")
+        {
+            newStartTimeStr = "12:00";
+            newEndTimeStr = "20:00";
+        }
+        else if (shiftType == "ערב")
+        {
+            newStartTimeStr = "16:00";
+            newEndTimeStr = "00:00";
+        }
+        else if (shiftType == "לילה")
+        {
+            newStartTimeStr = "00:00";
+            newEndTimeStr = "08:00";
+        }
+    }
+
+    private async Task CreateShiftAsync()
+    {
+        feedbackMessage = null;
+
+        if (IsSingleDepartmentSelected)
+        {
+            newShift.Department = selectedDepartment;
+        }
+
+        if (availableDepartments.Count > 0 && string.IsNullOrWhiteSpace(newShift.Department))
+        {
+            isError = true;
+            feedbackMessage = "חובה לבחור מחלקה למשמרת לפני השמירה.";
+            return;
+        }
+
+        isSaving = true;
+
+        try
+        {
+            int branchId = Session.BranchId > 0 ? Session.BranchId : 1;
+            TimeSpan startTs = TimeSpan.TryParse(newStartTimeStr, out var sTs) ? sTs : new TimeSpan(8, 0, 0);
+            TimeSpan endTs = TimeSpan.TryParse(newEndTimeStr, out var eTs) ? eTs : new TimeSpan(16, 0, 0);
+            string dept = string.IsNullOrWhiteSpace(newShift.Department) ? "כללי" : newShift.Department.Trim();
+
+            int totalWeeks = repeatForNextWeeks ? weeksToRepeat : 1;
+            int createdCount = 0;
+
+            for (int w = 0; w < totalWeeks; w++)
+            {
+                DateTime targetDate = newShiftDate.Date.AddDays(w * 7);
+
+                bool alreadyExists = allBranchShifts.Any(s =>
+                    s.ShiftDate.Date == targetDate &&
+                    s.ShiftType == newShift.ShiftType &&
+                    s.Department == dept);
+
+                if (alreadyExists)
+                    continue;
+
+                var shiftToSave = new Shift
+                {
+                    BranchId = branchId,
+                    Department = dept,
+                    ShiftType = newShift.ShiftType,
+                    ShiftDate = targetDate,
+                    StartTime = startTs,
+                    EndTime = endTs,
+                    RequiredWorkers = newShift.RequiredWorkers
+                };
+
+                var response = await Http.PostAsJsonAsync("api/Shift", shiftToSave);
+                if (response.IsSuccessStatusCode)
+                {
+                    createdCount++;
+                }
+            }
+
+            if (createdCount > 0)
+            {
+                isError = false;
+                feedbackMessage = totalWeeks > 1
+                    ? $"נוצרו בהצלחה {createdCount} משמרות קבועות עבור מחלקת {dept}!"
+                    : $"המשמרת עבור מחלקת {dept} נוצרה ונשמרה בהצלחה!";
+                showCreateForm = false;
+                await LoadDataAsync();
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = $"משמרת {newShift.ShiftType} במחלקת {dept} כבר קיימת בתאריכים שנבחרו.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בשמירת המשמרת: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DuplicateCurrentWeekToNextAsync()
+    {
+        isSaving = true;
+        feedbackMessage = null;
+
+        try
+        {
+            var shiftsToCopy = FilteredWeekShifts.ToList();
+            int copiedCount = 0;
+
+            foreach (var source in shiftsToCopy)
+            {
+                DateTime nextWeekDate = source.ShiftDate.Date.AddDays(7);
+
+                bool alreadyExists = allBranchShifts.Any(s =>
+                    s.ShiftDate.Date == nextWeekDate &&
+                    s.ShiftType == source.ShiftType &&
+                    s.Department == source.Department);
+
+                if (alreadyExists)
+                    continue;
+
+                var cloned = new Shift
+                {
+                    BranchId = source.BranchId,
+                    Department = source.Department,
+                    ShiftType = source.ShiftType,
+                    ShiftDate = nextWeekDate,
+                    StartTime = source.StartTime,
+                    EndTime = source.EndTime,
+                    RequiredWorkers = source.RequiredWorkers
+                };
+
+                var response = await Http.PostAsJsonAsync("api/Shift", cloned);
+                if (response.IsSuccessStatusCode)
+                {
+                    copiedCount++;
+                }
+            }
+
+            await LoadDataAsync();
+            currentWeekStart = currentWeekStart.AddDays(7);
+
+            string targetLabel = IsSingleDepartmentSelected ? $"במחלקת {selectedDepartment}" : "בכל המחלקות";
+            if (copiedCount > 0)
+            {
+                isError = false;
+                feedbackMessage = $"שוכפלו בהצלחה {copiedCount} משמרות {targetLabel} לשבוע הבא ({currentWeekStart:dd/MM} – {currentWeekStart.AddDays(6):dd/MM})!";
+            }
+            else
+            {
+                isError = false;
+                feedbackMessage = $"כל המשמרות {targetLabel} של שבוע זה כבר קיימות בשבוע הבא.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בשכפול השבוע: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private async Task DeleteShiftAsync(int shiftId)
+    {
+        try
+        {
+            var response = await Http.DeleteAsync($"api/Shift/{shiftId}");
+            if (response.IsSuccessStatusCode)
+            {
+                isError = false;
+                feedbackMessage = "המשמרת הוסרה מלוח השיבוצים.";
+                await LoadDataAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה במחיקת המשמרת: {ex.Message}";
+        }
+    }
+
+    private DateTime GetStartOfWeek(DateTime date)
+    {
+        int diff = (7 + (date.DayOfWeek - DayOfWeek.Sunday)) % 7;
+        return date.AddDays(-1 * diff).Date;
+    }
+
+    private void PreviousWeek() => currentWeekStart = currentWeekStart.AddDays(-7);
+    private void NextWeek() => currentWeekStart = currentWeekStart.AddDays(7);
+    private void GoToCurrentWeek() => currentWeekStart = GetStartOfWeek(DateTime.Today);
+    private bool IsCurrentWeek() => currentWeekStart.Date == GetStartOfWeek(DateTime.Today);
+
+    private string GetHebrewDayName(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Sunday => "ראשון",
+        DayOfWeek.Monday => "שני",
+        DayOfWeek.Tuesday => "שלישי",
+        DayOfWeek.Wednesday => "רביעי",
+        DayOfWeek.Thursday => "חמישי",
+        DayOfWeek.Friday => "שישי",
+        DayOfWeek.Saturday => "שבת",
+        _ => ""
+    };
+
+    private string GetShiftIcon(string type) => type switch
+    {
+        "בוקר" => "light_mode",
+        "צהריים" => "wb_twilight",
+        "ערב" => "dark_mode",
+        "לילה" => "bedtime",
+        _ => "shield"
+    };
+
+    private class AvailabilityItemDto
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public DateTime AvailableDate { get; set; }
+        public string ShiftType { get; set; } = string.Empty;
+        public bool IsAvailable { get; set; }
+        public string? UserName { get; set; }
+    }
+
+    private class ConstraintItemDto
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public DateTime ConstraintDate { get; set; }
+        public string? Reason { get; set; }
+        public string Status { get; set; } = "Pending";
+        public string? UserName { get; set; }
+    }
+
+    private class ShiftCandidate
+    {
+        public User Employee { get; set; } = new();
+        public bool IsBlocked { get; set; }
+        public bool IsPendingConstraint { get; set; }
+        public bool IsPreferredAvailable { get; set; }
+        public string DisplayLabel { get; set; } = string.Empty;
     }
 }

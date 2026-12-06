@@ -1,5 +1,6 @@
 ﻿@page "/register"
 @rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Text.Json
 @using Model
 @inject HttpClient Http
 @inject NavigationManager Navigation
@@ -17,7 +18,7 @@
                 <span>חזרה לדף הבית</span>
             </a>
             <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(0, 158, 185, 0.2); color: #4cd7f6; font-size: 0.75rem;">
-                רישום ארגוני מהיר •
+                הצטרפות באמצעות קוד •
             </span>
         </div>
 
@@ -32,7 +33,37 @@
                 <span class="badge" style="background-color: rgba(76, 215, 246, 0.15); color: #4cd7f6;">PRO</span>
             </div>
             <h2 class="fw-bold text-white mt-3 mb-1">יצירת חשבון חדש</h2>
-            <p class="small mb-0" style="color: #908fa0;">מלאו את הפרטים ליצירת חשבון במערכת ShiftMaster</p>
+            <p class="small mb-0" style="color: #908fa0;">הזינו את קוד מקום העבודה שקיבלתם ממנהל הסניף ואת פרטיכם</p>
+        </div>
+
+        <!-- קוד הצטרפות למקום העבודה -->
+        <div class="mb-3 text-end">
+            <label for="reg-joincode" class="form-label small fw-semibold" style="color: #dfe2ef;">קוד הצטרפות למקום העבודה *</label>
+            <div class="input-group sm-dark-input-group">
+                <span class="input-group-text">
+                    <span class="material-symbols-outlined fs-5">vpn_key</span>
+                </span>
+                <input id="reg-joincode"
+                       type="text"
+                       class="form-control text-uppercase"
+                       placeholder="לדוגמה: SM2026"
+                       value="@joinCode"
+                       @oninput="OnJoinCodeInput" />
+                <button type="button"
+                        class="btn btn-sm px-3 fw-semibold"
+                        style="background-color: rgba(76, 215, 246, 0.15); color: #4cd7f6; border: none;"
+                        disabled="@(isCheckingCode || string.IsNullOrWhiteSpace(joinCode))"
+                        @onclick="VerifyCodePreviewAsync">
+                    @(isCheckingCode ? "בודק..." : "אמת קוד")
+                </button>
+            </div>
+            @if (verifiedBranch != null)
+            {
+                <div class="small mt-1 d-flex align-items-center gap-1" style="color: #6ee7b7;">
+                    <span class="material-symbols-outlined fs-6">check_circle</span>
+                    <span>מקום עבודה מאומת: <strong>@verifiedBranch.Name</strong> @(string.IsNullOrWhiteSpace(verifiedBranch.Location) ? "" : $"({verifiedBranch.Location})")</span>
+                </div>
+            }
         </div>
 
         <!-- בחירת תפקיד במערכת -->
@@ -149,7 +180,7 @@
         {
             <div class="alert text-center p-2 rounded-3 small mb-3" role="status"
                  style="background-color: rgba(0, 158, 185, 0.25); border: 1px solid #4cd7f6; color: #acedff;">
-                <strong>ההרשמה הצליחה!</strong> עוברים לדף הכניסה בעוד @secondsLeft שניות.
+                <strong>ההרשמה אל @(verifiedBranch?.Name ?? "מקום העבודה") הצליחה!</strong> החשבון ממתין לאישור מנהל העבודה. עוברים לדף הכניסה בעוד @secondsLeft שניות.
             </div>
         }
 
@@ -172,12 +203,16 @@
 </div>
 
 @code {
+    private string joinCode = "";
+    private Branch? verifiedBranch;
+    private bool isCheckingCode = false;
+
     private string fullName = "";
     private string username = "";
     private string email = "";
     private string password = "";
     private string confirmPassword = "";
-    private int selectedRoleId = 2; // ברירת מחדל: עובד (2), מנהל משמרת (3)
+    private int selectedRoleId = 2;
 
     private string? errorMessage;
     private bool isBusy = false;
@@ -185,11 +220,56 @@
     private int secondsLeft = 5;
     private bool showPassword = false;
 
+    private void OnJoinCodeInput(ChangeEventArgs e)
+    {
+        joinCode = e.Value?.ToString() ?? string.Empty;
+        verifiedBranch = null;
+    }
+
+    private async Task VerifyCodePreviewAsync()
+    {
+        errorMessage = null;
+        verifiedBranch = null;
+
+        if (string.IsNullOrWhiteSpace(joinCode))
+        {
+            errorMessage = "יש להזין קוד הצטרפות.";
+            return;
+        }
+
+        isCheckingCode = true;
+        try
+        {
+            var response = await Http.GetAsync($"api/Branch/code/{Uri.EscapeDataString(joinCode.Trim())}");
+            if (response.IsSuccessStatusCode)
+            {
+                verifiedBranch = await response.Content.ReadFromJsonAsync<Branch>();
+            }
+            else
+            {
+                errorMessage = "קוד ההצטרפות אינו תקין או שמקום העבודה אינו פעיל.";
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"שגיאת תקשורת באימות הקוד: {ex.Message}";
+        }
+        finally
+        {
+            isCheckingCode = false;
+        }
+    }
+
     private async Task RegisterAsync()
     {
         errorMessage = null;
 
-        // בדיקות קלט, לפני שפונים לשרת
+        if (string.IsNullOrWhiteSpace(joinCode))
+        {
+            errorMessage = "יש להזין קוד הצטרפות למקום העבודה.";
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(username) || string.IsNullOrWhiteSpace(email) ||
             string.IsNullOrWhiteSpace(password) || string.IsNullOrWhiteSpace(confirmPassword))
         {
@@ -197,24 +277,15 @@
             return;
         }
 
-        // נוסף בגרסה 11: בדיקת תקינות בעזרת המחלקה המשותפת שב-Model
-        // בודקים שדה אחרי שדה ומציגים את השגיאה הראשונה שנמצאה
         string error = UserValidator.ValidateUsername(username);
-        if (error == "")
-        {
-            error = UserValidator.ValidateEmail(email);
-        }
-        if (error == "")
-        {
-            error = UserValidator.ValidatePassword(password);
-        }
+        if (error == "") error = UserValidator.ValidateEmail(email);
+        if (error == "") error = UserValidator.ValidatePassword(password);
         if (error != "")
         {
             errorMessage = error;
             return;
         }
 
-        // אימות הסיסמה שייך רק לטופס, ולכן נשאר בדף
         if (password != confirmPassword)
         {
             errorMessage = "הסיסמה ואימות הסיסמה לא זהים.";
@@ -225,21 +296,37 @@
 
         try
         {
-            // יצירת אובייקט משתמש חדש מתוך המודל
+            // אימות קוד ההצטרפות מול השרת וקבלת ה-BranchId המתאים
+            var branchResponse = await Http.GetAsync($"api/Branch/code/{Uri.EscapeDataString(joinCode.Trim())}");
+            if (!branchResponse.IsSuccessStatusCode)
+            {
+                errorMessage = "קוד ההצטרפות אינו תקין או שמקום העבודה אינו פעיל. בדקו מול מנהל העבודה.";
+                return;
+            }
+
+            verifiedBranch = await branchResponse.Content.ReadFromJsonAsync<Branch>();
+            if (verifiedBranch == null || verifiedBranch.Id <= 0)
+            {
+                errorMessage = "לא נמצא מקום עבודה תואם לקוד שהוזן.";
+                return;
+            }
+
             User newUser = new User
             {
                 Username = username.Trim(),
                 Email = email.Trim(),
                 Password = password,
                 FullName = string.IsNullOrWhiteSpace(fullName) ? username.Trim() : fullName.Trim(),
-                RoleId = selectedRoleId
+                RoleId = selectedRoleId,
+                BranchId = verifiedBranch.Id
             };
 
             HttpResponseMessage response = await Http.PostAsJsonAsync("api/user/register", newUser);
 
             if (!response.IsSuccessStatusCode)
             {
-                errorMessage = "ההרשמה נכשלה. נסו שוב.";
+                string rawBody = await response.Content.ReadAsStringAsync();
+                errorMessage = ExtractErrorMessage(rawBody);
                 return;
             }
         }
@@ -261,5 +348,24 @@
             secondsLeft--;
         }
         Navigation.NavigateTo("login");
+    }
+
+    private string ExtractErrorMessage(string rawJson)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            if (doc.RootElement.ValueKind == JsonValueKind.Array)
+            {
+                var list = doc.RootElement.EnumerateArray().Select(e => e.GetString()).Where(s => !string.IsNullOrWhiteSpace(s));
+                return string.Join(" | ", list);
+            }
+            if (doc.RootElement.TryGetProperty("message", out var msgProp))
+            {
+                return msgProp.GetString() ?? "ההרשמה נכשלה.";
+            }
+        }
+        catch { }
+        return "ההרשמה נכשלה. ייתכן ששם המשתמש או האימייל כבר קיימים.";
     }
 }

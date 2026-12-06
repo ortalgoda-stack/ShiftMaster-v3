@@ -1,9 +1,12 @@
 ﻿@page "/manager"
+@rendermode @(new InteractiveServerRenderMode(prerender: false))
+@using System.Net.Http.Json
 @using API.Client.Services
+@using Model
 @inject UserSession Session
 @inject NavigationManager Navigation
+@inject HttpClient Http
 
-@* דף ראשי של מנהל משמרת (Manager) בעיצוב כהה ומודרני מבוסס Stitch *@
 @if (isAuthorized)
 {
     <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
@@ -20,26 +23,25 @@
                             <span class="badge rounded-pill px-3 py-2 d-inline-flex align-items-center gap-2"
                                   style="background-color: rgba(0, 158, 185, 0.2); color: #4cd7f6; border: 1px solid rgba(76, 215, 246, 0.3);">
                                 <span class="rounded-circle" style="width: 8px; height: 8px; background-color: #4cd7f6; box-shadow: 0 0 8px #4cd7f6;"></span>
-                                <span>מנהל/ת משמרת</span>
+                                <span>מנהל/ת משמרת • @currentBranchName</span>
                             </span>
                             <span class="small d-inline-flex align-items-center gap-1" style="color: #908fa0;">
                                 <span class="material-symbols-outlined fs-6">calendar_today</span>
-                                <span>פעילות יומית בזמן אמת</span>
+                                <span>@DateTime.Today.ToString("dd/MM/yyyy")</span>
                             </span>
                         </div>
-                        <h1 class="fw-bold text-white mb-2">שלום, @(Session.Username ?? "נועה גולן") 👋</h1>
+                        <h1 class="fw-bold text-white mb-2">שלום, @(Session.Username ?? "מנהל/ת") 👋</h1>
                         <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
-                            מבט ממוקד על משמרות היום, איוש עמדות בזמן אמת וטיפול מהיר באילוצים ובקשות צוות.
+                            מבט ממוקד על משמרות היום, איוש עמדות בזמן אמת וניהול צוות העובדים בסניף <strong class="text-white">@currentBranchName</strong>.
                         </p>
                     </div>
 
-                    @* כפתורי פעולה מהירה *@
                     <div class="d-flex flex-wrap gap-2">
-                        <a href="/manager/shifts" class="sm-btn-dark-secondary">
-                            <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">description</span>
-                            <span>דו״ח נוכחות יומי</span>
-                        </a>
-                        <a href="/manager/shifts" class="sm-btn-glow">
+                        <button type="button" class="sm-btn-dark-secondary" @onclick="LoadDashboardAsync" disabled="@isLoading">
+                            <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">refresh</span>
+                            <span>רענן נתונים</span>
+                        </button>
+                        <a href="/manager/shifts" class="sm-btn-glow text-decoration-none">
                             <span class="material-symbols-outlined fs-5">event_seat</span>
                             <span>מעבר ללוח שיבוצים</span>
                             <span class="material-symbols-outlined fs-6">arrow_back</span>
@@ -47,37 +49,34 @@
                     </div>
                 </div>
 
-                @* פס סטטוס משמרת פעילה כעת *@
                 <div class="mt-4 pt-3 border-top border-secondary border-opacity-25">
                     <div class="rounded-4 p-3 d-flex flex-column flex-md-row justify-content-between align-items-md-center gap-2"
                          style="background-color: #141720; border: 1px solid rgba(76, 215, 246, 0.2);">
                         <div class="d-flex flex-wrap align-items-center gap-2 small">
                             <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">timelapse</span>
-                            <strong class="text-white">משמרת נוכחית:</strong>
-                            <span style="color: #dfe2ef;">משמרת בוקר (08:00 - 16:30)</span>
+                            <strong class="text-white">סטטוס סניף:</strong>
+                            <span style="color: #dfe2ef;">@todayShifts.Count משמרות מתוכננות להיום</span>
                             <span style="color: #908fa0;">•</span>
-                            <span class="fw-semibold" style="color: #4cd7f6;">6/6 עובדים נוכחים בעמדות</span>
-                            <span class="d-none d-lg-inline" style="color: #908fa0;">• פעיל ותקין ללא חריגות</span>
+                            <span class="fw-semibold" style="color: #4cd7f6;">@branchEmployees.Count עובדים פעילים בסניף</span>
                         </div>
                         <span class="badge rounded-pill px-3 py-1 align-self-start align-self-md-auto"
                               style="background-color: #262a34; color: #4cd7f6;">
-                            ● סנכרון חי פעיל
+                            ● מסונכרן למסד הנתונים
                         </span>
                     </div>
                 </div>
             </section>
 
-            @* 3 כרטיסי KPI עם פס התקדמות *@
+            @* 3 כרטיסי KPI דינמיים *@
             <section class="row g-3 mb-4">
-                @* כרטיס 1: משמרות השבוע *@
                 <div class="col-12 col-md-4">
                     <div class="sm-dark-card d-flex flex-column justify-content-between">
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <div class="small" style="color: #c7c4d7;">משמרות השבוע</div>
+                                <div class="small" style="color: #c7c4d7;">איוש תקנים השבוע</div>
                                 <div class="d-flex align-items-baseline gap-2 my-1">
-                                    <span class="fs-2 fw-bold text-white">18</span>
-                                    <span class="small" style="color: #908fa0;">/ 20 מתוכננות</span>
+                                    <span class="fs-2 fw-bold text-white">@weekAssignedSlots</span>
+                                    <span class="small" style="color: #908fa0;">/ @weekTotalSlots תקנים</span>
                                 </div>
                             </div>
                             <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
@@ -87,26 +86,27 @@
                         </div>
                         <div class="mt-3">
                             <div class="d-flex justify-content-between small mb-1">
-                                <span style="color: #c0c1ff;">✓ 90% איוש שבועי</span>
-                                <span style="color: #908fa0;">יעד: 95%</span>
+                                <span style="color: #c0c1ff;">✓ @staffingPercentage% איוש שבועי</span>
+                                <span style="color: #908fa0;">@weekShifts.Count משמרות השבוע</span>
                             </div>
                             <div class="progress" style="height: 6px; background-color: #262a34;">
-                                <div class="progress-bar" style="width: 90%; background: linear-gradient(270deg, #8083ff, #4cd7f6);"></div>
+                                <div class="progress-bar" style="width: @staffingPercentage%; background: linear-gradient(270deg, #8083ff, #4cd7f6);"></div>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                @* כרטיס 2: משמרות חסרות איוש *@
                 <div class="col-12 col-md-4">
                     <div class="sm-dark-card d-flex flex-column justify-content-between"
-                         style="border-color: rgba(255, 180, 171, 0.35);">
+                         style="border-color: @(weekUnderstaffedCount > 0 ? "rgba(255, 180, 171, 0.35)" : "rgba(76, 215, 246, 0.25)");">
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <div class="small" style="color: #c7c4d7;">משמרות חסרות איוש</div>
+                                <div class="small" style="color: #c7c4d7;">משמרות חסרות איוש השבוע</div>
                                 <div class="d-flex align-items-baseline gap-2 my-1">
-                                    <span class="fs-2 fw-bold" style="color: #ffb4ab;">2</span>
-                                    <span class="small" style="color: #ffb4ab;">נדרש מענה</span>
+                                    <span class="fs-2 fw-bold" style="color: @(weekUnderstaffedCount > 0 ? "#ffb4ab" : "#6ee7b7");">@weekUnderstaffedCount</span>
+                                    <span class="small" style="color: @(weekUnderstaffedCount > 0 ? "#ffb4ab" : "#6ee7b7");">
+                                        @(weekUnderstaffedCount > 0 ? "נדרש שיבוץ" : "הכול מאויש!")
+                                    </span>
                                 </div>
                             </div>
                             <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
@@ -116,272 +116,269 @@
                         </div>
                         <div class="mt-3">
                             <div class="d-flex justify-content-between small mb-1">
-                                <span style="color: #ffb4ab;">! דחיפות גבוהה</span>
-                                <span style="color: #908fa0;">משמרת ערב ולילה</span>
-                            </div>
-                            <div class="progress" style="height: 6px; background-color: #262a34;">
-                                <div class="progress-bar" style="width: 35%; background-color: #ffb4ab;"></div>
+                                <span style="color: #ffb4ab;">@(weekUnderstaffedCount > 0 ? "! דורש השלמת שיבוץ" : "✓ מוכן לעבודה")</span>
+                                <a href="/manager/shifts" class="text-decoration-none" style="color: #4cd7f6;">שבץ עכשיו ←</a>
                             </div>
                         </div>
                     </div>
                 </div>
 
-                @* כרטיס 3: אילוצים ממתינים לאישור *@
                 <div class="col-12 col-md-4">
                     <div class="sm-dark-card d-flex flex-column justify-content-between">
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <div class="small" style="color: #c7c4d7;">אילוצים ממתינים לאישור</div>
+                                <div class="small" style="color: #c7c4d7;">צוות עובדים בסניף</div>
                                 <div class="d-flex align-items-baseline gap-2 my-1">
-                                    <span class="fs-2 fw-bold" style="color: #4cd7f6;">4</span>
-                                    <span class="small" style="color: #4cd7f6;">בקשות חדשות</span>
+                                    <span class="fs-2 fw-bold" style="color: #4cd7f6;">@branchEmployees.Count</span>
+                                    <span class="small" style="color: #4cd7f6;">עובדים זמינים לשיבוץ</span>
                                 </div>
                             </div>
                             <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
                                  style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">
-                                <span class="material-symbols-outlined fs-3">pending_actions</span>
+                                <span class="material-symbols-outlined fs-3">groups</span>
                             </div>
                         </div>
                         <div class="mt-3">
                             <div class="d-flex justify-content-between small mb-1">
-                                <span style="color: #4cd7f6;">מהשעה האחרונה</span>
-                                <span style="color: #908fa0;">חילופי משמרות וזמינות</span>
-                            </div>
-                            <div class="progress" style="height: 6px; background-color: #262a34;">
-                                <div class="progress-bar" style="width: 60%; background-color: #4cd7f6;"></div>
+                                <span style="color: #4cd7f6;">סניף: @currentBranchName</span>
+                                <span style="color: @(pendingConstraintsCount > 0 ? "#ffb4ab" : "#908fa0");">
+                                    @pendingConstraintsCount אילוצים ממתינים
+                                </span>
                             </div>
                         </div>
                     </div>
                 </div>
             </section>
 
-            @* פריסה מפוצלת: טבלת משמרות להיום (8 עמודות) + פאנל אישורים מהירים בצד (4 עמודות) *@
+            @* פריסה מפוצלת: משמרות להיום + צוות הסניף *@
             <div class="row g-4 align-items-start">
-                
-                @* טבלת משמרות להיום *@
                 <div class="col-12 col-xl-8">
                     <section class="sm-dark-panel">
-                        <div class="d-flex flex-column flex-sm-row justify-content-between align-items-sm-center gap-3 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-3">
                             <div>
                                 <div class="d-flex align-items-center gap-2">
-                                    <h4 class="fw-bold text-white mb-0">משמרות להיום</h4>
-                                    <span class="badge rounded-pill px-2 py-1" style="background-color: #262a34; color: #c7c4d7;">5 משמרות</span>
+                                    <h4 class="fw-bold text-white mb-0">משמרות להיום (@DateTime.Today.ToString("dd/MM"))</h4>
+                                    <span class="badge rounded-pill px-2 py-1" style="background-color: #262a34; color: #c7c4d7;">
+                                        @todayShifts.Count משמרות
+                                    </span>
                                 </div>
-                                <small style="color: #908fa0;">פירוט שיבוצי הצוות לפי עמדות, שעות פעילות וסטטוס איוש</small>
+                                <small style="color: #908fa0;">פירוט המשמרות והעובדים המשובצים להיום</small>
                             </div>
-                            <div class="d-flex gap-1 p-1 rounded-3" style="background-color: #0a0e17;">
-                                <span class="badge px-3 py-2 rounded-2" style="background-color: #8083ff; color: #1000a9;">הכל (5)</span>
-                                <span class="badge px-2 py-2" style="color: #908fa0;">בוקר</span>
-                                <span class="badge px-2 py-2" style="color: #908fa0;">ערב</span>
-                                <span class="badge px-2 py-2" style="color: #908fa0;">לילה</span>
-                            </div>
+                            <a href="/manager/shifts" class="sm-btn-dark-secondary py-1 px-3 small text-decoration-none">לוח מלא</a>
                         </div>
 
-                        <div class="table-responsive">
-                            <table class="sm-dark-table">
-                                <thead>
-                                    <tr>
-                                        <th>עמדה / מוקד</th>
-                                        <th>שעות</th>
-                                        <th>עובדים משובצים</th>
-                                        <th>סטטוס איוש</th>
-                                        <th class="text-start">פעולה</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    @* שורה 1 *@
-                                    <tr>
-                                        <td>
-                                            <div class="fw-bold text-white">מוקד שירות לקוחות</div>
-                                            <small style="color: #908fa0;">אחראית: נועה גולן</small>
-                                        </td>
-                                        <td>
-                                            <div class="fw-semibold text-white">08:00 - 16:30</div>
-                                            <small style="color: #4cd7f6;">משמרת בוקר</small>
-                                        </td>
-                                        <td>
-                                            <div class="d-flex align-items-center gap-1">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: #353943; color: #dfe2ef;">שכ</span>
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: rgba(128,131,255,0.25); color: #c0c1ff;">אל</span>
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: #571bc1; color: #fff;">דב</span>
-                                                <small class="me-1" style="color: #908fa0;">3 עובדים</small>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">● מאויש מלא</span>
-                                        </td>
-                                        <td class="text-start">
-                                            <a href="/manager/shifts" class="sm-btn-dark-secondary py-1 px-3 small">ניהול עמדה</a>
-                                        </td>
-                                    </tr>
+                        @if (isLoading)
+                        {
+                            <div class="text-center py-4 text-white">טוען נתונים...</div>
+                        }
+                        else if (todayShifts.Count == 0)
+                        {
+                            <div class="text-center py-5" style="color: #908fa0;">
+                                <span class="material-symbols-outlined fs-1 mb-2 d-block">event_available</span>
+                                <div class="mb-2">לא הוגדרו משמרות להיום בסניף זה.</div>
+                                <a href="/manager/shifts" class="sm-btn-glow text-decoration-none d-inline-flex">
+                                    <span>הגדר משמרות בלוח</span>
+                                </a>
+                            </div>
+                        }
+                        else
+                        {
+                            <div class="table-responsive">
+                                <table class="sm-dark-table">
+                                    <thead>
+                                        <tr>
+                                            <th>עמדה / סוג משמרת</th>
+                                            <th>שעות</th>
+                                            <th>עובדים משובצים</th>
+                                            <th>סטטוס איוש</th>
+                                            <th class="text-start">פעולה</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach (var s in todayShifts)
+                                        {
+                                            var assigned = allAssignments.Where(a => a.ShiftID == s.Id).ToList();
+                                            bool isFull = assigned.Count >= s.RequiredWorkers;
 
-                                    @* שורה 2 *@
-                                    <tr>
-                                        <td>
-                                            <div class="fw-bold text-white">תמיכה טכנית ומכירות</div>
-                                            <small style="color: #908fa0;">אחראי: ישראל ישראלי</small>
-                                        </td>
-                                        <td>
-                                            <div class="fw-semibold text-white">08:00 - 16:30</div>
-                                            <small style="color: #4cd7f6;">משמרת בוקר</small>
-                                        </td>
-                                        <td>
-                                            <div class="d-flex align-items-center gap-1">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: #571bc1; color: #fff;">רק</span>
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: rgba(128,131,255,0.25); color: #c0c1ff;">עה</span>
-                                                <small class="me-1" style="color: #908fa0;">2 עובדים</small>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">● מאויש מלא</span>
-                                        </td>
-                                        <td class="text-start">
-                                            <a href="/manager/shifts" class="sm-btn-dark-secondary py-1 px-3 small">ניהול עמדה</a>
-                                        </td>
-                                    </tr>
-
-                                    @* שורה 3: חסר עובד - ערב *@
-                                    <tr>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <div class="fw-bold text-white">דלפק קבלת קהל</div>
-                                            <small style="color: #ffb4ab;">עומס קהל צפוי</small>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <div class="fw-semibold text-white">16:00 - 00:00</div>
-                                            <small style="color: #d0bcff;">משמרת ערב</small>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <div class="d-flex align-items-center gap-1">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: #353943; color: #dfe2ef;">מא</span>
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.75rem; background-color: rgba(147,0,10,0.6); color: #ffb4ab; border: 1px dashed #ffb4ab;">+</span>
-                                                <small class="me-1 fw-bold" style="color: #ffb4ab;">דרוש עובד</small>
-                                            </div>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <span class="badge rounded-pill px-3 py-1 fw-bold" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab;">● חסר עובד (1)</span>
-                                        </td>
-                                        <td class="text-start" style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <a href="/manager/shifts" class="btn btn-sm fw-bold px-3 rounded-3 text-decoration-none"
-                                               style="background-color: #ffb4ab; color: #690005;">שבץ עובד עכשיו</a>
-                                        </td>
-                                    </tr>
-
-                                    @* שורה 4 *@
-                                    <tr>
-                                        <td>
-                                            <div class="fw-bold text-white">מוקד תמיכה טלפוני</div>
-                                            <small style="color: #908fa0;">אחראי: אלון מזרחי</small>
-                                        </td>
-                                        <td>
-                                            <div class="fw-semibold text-white">16:00 - 00:00</div>
-                                            <small style="color: #d0bcff;">משמרת ערב</small>
-                                        </td>
-                                        <td>
-                                            <div class="d-flex align-items-center gap-1">
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: rgba(128,131,255,0.25); color: #c0c1ff;">תב</span>
-                                                <span class="rounded-circle d-inline-flex align-items-center justify-content-center fw-bold" style="width: 28px; height: 28px; font-size: 0.7rem; background-color: #353943; color: #dfe2ef;">לא</span>
-                                                <small class="me-1" style="color: #908fa0;">2 עובדים</small>
-                                            </div>
-                                        </td>
-                                        <td>
-                                            <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">● מאויש מלא</span>
-                                        </td>
-                                        <td class="text-start">
-                                            <a href="/manager/shifts" class="sm-btn-dark-secondary py-1 px-3 small">ניהול עמדה</a>
-                                        </td>
-                                    </tr>
-
-                                    @* שורה 5: כוננות לילה *@
-                                    <tr>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <div class="fw-bold text-white">מוקד כוננות לילה</div>
-                                            <small style="color: #908fa0;">אחראי: דוד שלום</small>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <div class="fw-semibold text-white">00:00 - 08:00</div>
-                                            <small style="color: #c0c1ff;">משמרת לילה</small>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <small class="fst-italic fw-semibold" style="color: #ffb4ab;">ממתין לאיוש סופי</small>
-                                        </td>
-                                        <td style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <span class="badge rounded-pill px-3 py-1 fw-bold" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab;">● חסר עובד (1)</span>
-                                        </td>
-                                        <td class="text-start" style="background-color: rgba(147, 0, 10, 0.25);">
-                                            <a href="/manager/shifts" class="btn btn-sm fw-bold px-3 rounded-3 text-decoration-none"
-                                               style="background-color: #ffb4ab; color: #690005;">שבץ עובד עכשיו</a>
-                                        </td>
-                                    </tr>
-                                </tbody>
-                            </table>
-                        </div>
+                                            <tr>
+                                                <td>
+                                                    <div class="fw-bold text-white">@s.Department</div>
+                                                    <small style="color: #4cd7f6;">משמרת @s.ShiftType</small>
+                                                </td>
+                                                <td>
+                                                    <div class="fw-semibold text-white">
+                                                        @s.StartTime.ToString(@"hh\:mm") - @s.EndTime.ToString(@"hh\:mm")
+                                                    </div>
+                                                </td>
+                                                <td>
+                                                    @if (assigned.Count == 0)
+                                                    {
+                                                        <small class="fst-italic" style="color: #ffb4ab;">טרם שובצו עובדים</small>
+                                                    }
+                                                    else
+                                                    {
+                                                        <div class="d-flex flex-wrap gap-1">
+                                                            @foreach (var a in assigned)
+                                                            {
+                                                                <span class="badge rounded-pill" style="background-color: #262a34; color: #dfe2ef;">
+                                                                    @(string.IsNullOrWhiteSpace(a.UserName) ? $"עובד #{a.UserID}" : a.UserName)
+                                                                </span>
+                                                            }
+                                                        </div>
+                                                    }
+                                                </td>
+                                                <td>
+                                                    @if (isFull)
+                                                    {
+                                                        <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">
+                                                            ● מאויש (@assigned.Count/@s.RequiredWorkers)
+                                                        </span>
+                                                    }
+                                                    else
+                                                    {
+                                                        <span class="badge rounded-pill px-3 py-1" style="background-color: rgba(255, 180, 171, 0.2); color: #ffb4ab;">
+                                                            ● חסר (@assigned.Count/@s.RequiredWorkers)
+                                                        </span>
+                                                    }
+                                                </td>
+                                                <td class="text-start">
+                                                    <a href="/manager/shifts" class="sm-btn-dark-secondary py-1 px-3 small text-decoration-none">
+                                                        @(isFull ? "ניהול" : "שבץ עובד")
+                                                    </a>
+                                                </td>
+                                            </tr>
+                                        }
+                                    </tbody>
+                                </table>
+                            </div>
+                        }
                     </section>
                 </div>
 
-                @* פאנל צדדי: אישורים מהירים ובקשות צוות *@
+                @* פאנל צדדי: צוות הסניף הזמין *@
                 <div class="col-12 col-xl-4">
                     <section class="sm-dark-panel">
                         <div class="d-flex justify-content-between align-items-center mb-3">
                             <div class="d-flex align-items-center gap-2">
-                                <span class="material-symbols-outlined" style="color: #c0c1ff;">bolt</span>
-                                <h5 class="fw-bold text-white mb-0">אישורים מהירים</h5>
+                                <span class="material-symbols-outlined" style="color: #c0c1ff;">badge</span>
+                                <h5 class="fw-bold text-white mb-0">צוות הסניף</h5>
                             </div>
-                            <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(87, 27, 193, 0.45); color: #e9ddff;">4 ממתינות</span>
+                            <span class="badge rounded-pill px-2 py-1" style="background-color: rgba(87, 27, 193, 0.45); color: #e9ddff;">
+                                @branchEmployees.Count פעילים
+                            </span>
                         </div>
 
-                        <div class="d-flex flex-column gap-3">
-                            <div class="sm-dark-card p-3">
-                                <div class="d-flex justify-content-between align-items-start mb-1">
-                                    <span class="fw-bold text-white small">דניאל לוי</span>
-                                    <span class="badge rounded-pill" style="background-color: rgba(147, 0, 10, 0.4); color: #ffb4ab; font-size: 0.7rem;">חילוף משמרת</span>
+                        <div class="d-flex flex-column gap-2">
+                            @foreach (var emp in branchEmployees.Take(6))
+                            {
+                                <div class="sm-dark-card p-3 d-flex justify-content-between align-items-center">
+                                    <div>
+                                        <div class="fw-bold text-white small">
+                                            @(string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName)
+                                        </div>
+                                        <small style="color: #908fa0;">@emp.Email</small>
+                                    </div>
+                                    <span class="badge rounded-pill" style="background-color: rgba(16, 185, 129, 0.15); color: #6ee7b7; font-size: 0.7rem;">
+                                        זמין
+                                    </span>
                                 </div>
-                                <p class="small mb-2" style="color: #c7c4d7;">מבקש להחליף משמרת ערב מחר מול שירה כהן.</p>
-                                <div class="d-flex gap-2">
-                                    <button type="button" class="sm-btn-glow py-1 px-3 small flex-grow-1 justify-content-center">אישור</button>
-                                    <button type="button" class="sm-btn-dark-secondary py-1 px-3 small">דחייה</button>
-                                </div>
-                            </div>
-
-                            <div class="sm-dark-card p-3">
-                                <div class="d-flex justify-content-between align-items-start mb-1">
-                                    <span class="fw-bold text-white small">אליאור לוי</span>
-                                    <span class="badge rounded-pill" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; font-size: 0.7rem;">אילוץ זמינות</span>
-                                </div>
-                                <p class="small mb-2" style="color: #c7c4d7;">הגיש זמינות למשמרות בוקר בלבד ביום חמישי הקרוב.</p>
-                                <div class="d-flex gap-2">
-                                    <button type="button" class="sm-btn-glow py-1 px-3 small flex-grow-1 justify-content-center">אישור</button>
-                                    <button type="button" class="sm-btn-dark-secondary py-1 px-3 small">פרטים</button>
-                                </div>
-                            </div>
+                            }
                         </div>
                     </section>
                 </div>
-
             </div>
         </div>
     </div>
 }
 
 @code {
-    // דגל המציין האם המשתמש מורשה לצפות בדף מנהל המשמרת
     private bool isAuthorized = false;
+    private bool isLoading = true;
+    private string currentBranchName = "הסניף שלי";
 
-    protected override void OnInitialized()
+    private List<Shift> weekShifts = new();
+    private List<Shift> todayShifts = new();
+    private List<User> branchEmployees = new();
+    private List<ScheduleAssignment> allAssignments = new();
+    private int pendingConstraintsCount = 0;
+
+    private int weekTotalSlots => weekShifts.Sum(s => s.RequiredWorkers);
+    private int weekAssignedSlots => weekShifts.Sum(s => allAssignments.Count(a => a.ShiftID == s.Id));
+    private int weekUnderstaffedCount => weekShifts.Count(s => allAssignments.Count(a => a.ShiftID == s.Id) < s.RequiredWorkers);
+    private int staffingPercentage => weekTotalSlots > 0 ? Math.Min(100, (int)Math.Round((double)weekAssignedSlots / weekTotalSlots * 100)) : 100;
+
+    protected override async Task OnInitializedAsync()
     {
-        // בדיקת התחברות: אם המשתמש לא מחובר, הפניה לדף הכניסה
         if (!Session.IsLoggedIn)
         {
             Navigation.NavigateTo("/login");
             return;
         }
 
-        // בדיקת הרשאה: רק מנהל משמרת (RoleId == 3) מורשה להיכנס לדף זה
-        if (Session.RoleId != 3)
+        if (Session.RoleId != 3 && Session.RoleId != 1 && Session.RoleId != 4)
         {
             Navigation.NavigateTo("/access-denied");
             return;
         }
 
         isAuthorized = true;
+        await LoadDashboardAsync();
+    }
+
+    private async Task LoadDashboardAsync()
+    {
+        isLoading = true;
+        try
+        {
+            int myBranchId = Session.BranchId > 0 ? Session.BranchId : 1;
+
+            var branches = await Http.GetFromJsonAsync<List<Branch>>("api/Branch");
+            var myBranch = branches?.FirstOrDefault(b => b.Id == myBranchId);
+            if (myBranch != null) currentBranchName = myBranch.Name;
+
+            var allShifts = await Http.GetFromJsonAsync<List<Shift>>("api/Shift") ?? new();
+            var branchShifts = allShifts.Where(s => s.BranchId == myBranchId).ToList();
+
+            DateTime weekStart = GetStartOfWeek(DateTime.Today);
+            weekShifts = branchShifts
+                .Where(s => s.ShiftDate.Date >= weekStart && s.ShiftDate.Date <= weekStart.AddDays(6))
+                .ToList();
+
+            todayShifts = branchShifts
+                .Where(s => s.ShiftDate.Date == DateTime.Today)
+                .OrderBy(s => s.StartTime)
+                .ToList();
+
+            var users = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+            branchEmployees = users.Where(u => u.BranchId == myBranchId && u.IsActive).ToList();
+
+            allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+
+            try
+            {
+                var branchUserIds = users.Where(u => u.BranchId == myBranchId).Select(u => u.Id).ToHashSet();
+                var constraints = await Http.GetFromJsonAsync<List<ConstraintSummaryDto>>("api/Constraint") ?? new();
+                pendingConstraintsCount = constraints.Count(c => branchUserIds.Contains(c.UserId) && c.Status == "Pending");
+            }
+            catch { }
+        }
+        catch { }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private DateTime GetStartOfWeek(DateTime date)
+    {
+        int diff = (7 + (date.DayOfWeek - DayOfWeek.Sunday)) % 7;
+        return date.AddDays(-1 * diff).Date;
+    }
+
+    private class ConstraintSummaryDto
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public string Status { get; set; } = "Pending";
     }
 }

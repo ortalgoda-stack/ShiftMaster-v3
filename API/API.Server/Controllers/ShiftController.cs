@@ -1,6 +1,7 @@
 ﻿using System;
+using System.Linq;
+using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.Extensions.Configuration;
 using DAL;
 using Model;
 
@@ -12,18 +13,17 @@ namespace API.Server.Controllers
     {
         private readonly ShiftDal _shiftDal;
 
-        public ShiftController(IConfiguration configuration)
+        public ShiftController(ShiftDal shiftDal)
         {
-            string connectionString = configuration.GetConnectionString("DefaultConnection")!;
-            _shiftDal = new ShiftDal(connectionString);
+            _shiftDal = shiftDal;
         }
 
         [HttpGet]
-        public IActionResult GetAllShifts()
+        public async Task<IActionResult> GetAllShifts()
         {
             try
             {
-                var shifts = _shiftDal.GetAllShifts();
+                var shifts = await _shiftDal.GetAllShiftsAsync();
                 return Ok(shifts);
             }
             catch (Exception ex)
@@ -33,15 +33,15 @@ namespace API.Server.Controllers
         }
 
         [HttpGet("{id}")]
-        public IActionResult GetShiftById(int id)
+        public async Task<IActionResult> GetShiftById(int id)
         {
             try
             {
-                var shift = _shiftDal.GetShiftById(id);
+                var shifts = await _shiftDal.GetAllShiftsAsync();
+                var shift = shifts.FirstOrDefault(s => s.Id == id);
                 if (shift == null)
-                {
-                    return NotFound(new { message = $"משמרת עם מזהה {id} לא נמצאה" });
-                }
+                    return NotFound(new { message = "המשמרת לא נמצאה" });
+
                 return Ok(shift);
             }
             catch (Exception ex)
@@ -51,44 +51,39 @@ namespace API.Server.Controllers
         }
 
         [HttpPost]
-        public IActionResult AddShift([FromBody] Shift shift)
+        public async Task<IActionResult> AddShift([FromBody] Shift shift)
         {
-            if (shift == null)
-            {
-                return BadRequest(new { message = "נתוני המשמרת אינם תקינים" });
-            }
-
             try
             {
-                bool success = _shiftDal.AddShift(shift);
-                if (success)
-                {
-                    return Ok(new { message = "המשמרת נוצרה בהצלחה!" });
-                }
-                return BadRequest(new { message = "יצירת המשמרת נכשלה" });
+                if (shift == null)
+                    return BadRequest(new { message = "נתוני משמרת לא תקינים" });
+
+                bool created = await _shiftDal.AddShiftAsync(shift);
+                if (!created)
+                    return BadRequest(new { message = "יצירת המשמרת נכשלה" });
+
+                return Ok(new { message = "המשמרת נוצרה בהצלחה" });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = "שגיאה בהוספת המשמרת", error = ex.Message });
+                return StatusCode(500, new { message = "שגיאה ביצירת משמרת", error = ex.Message });
             }
         }
 
         [HttpPut("{id}")]
-        public IActionResult UpdateShift(int id, [FromBody] Shift shift)
+        public async Task<IActionResult> UpdateShift(int id, [FromBody] Shift shift)
         {
-            if (shift == null || shift.Id != id)
-            {
-                return BadRequest(new { message = "נתוני המשמרת אינם תואמים" });
-            }
-
             try
             {
-                bool success = _shiftDal.UpdateShift(shift);
-                if (success)
-                {
-                    return Ok(new { message = "פרטי המשמרת עודכנו בהצלחה!" });
-                }
-                return NotFound(new { message = "המשמרת לא נמצאה לעדכון" });
+                if (shift == null)
+                    return BadRequest(new { message = "נתוני משמרת לא תקינים" });
+
+                shift.Id = id;
+                bool updated = await _shiftDal.UpdateShiftAsync(shift);
+                if (!updated)
+                    return NotFound(new { message = "המשמרת לא נמצאה" });
+
+                return Ok(new { message = "המשמרת עודכנה בהצלחה" });
             }
             catch (Exception ex)
             {
@@ -97,20 +92,19 @@ namespace API.Server.Controllers
         }
 
         [HttpDelete("{id}")]
-        public IActionResult DeleteShift(int id)
+        public async Task<IActionResult> DeleteShift(int id)
         {
             try
             {
-                bool success = _shiftDal.DeleteShift(id);
-                if (success)
-                {
-                    return Ok(new { message = "המשמרת הועברה למצב לא-פעיל בהצלחה!" });
-                }
-                return NotFound(new { message = "המשמרת לא נמצאה" });
+                bool deleted = await _shiftDal.DeleteShiftAsync(id);
+                if (!deleted)
+                    return NotFound(new { message = "המשמרת לא נמצאה" });
+
+                return Ok(new { message = "המשמרת נמחקה בהצלחה" });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { message = "שגיאה בביטול המשמרת", error = ex.Message });
+                return StatusCode(500, new { message = "שגיאה במחיקת המשמרת", error = ex.Message });
             }
         }
     }

@@ -1,8 +1,6 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.Text;
-using Model;
 using Microsoft.AspNetCore.Mvc;
+using Model;
 using ShiftMaster.DAL;
 
 namespace ShiftMaster.Controllers
@@ -24,8 +22,7 @@ namespace ShiftMaster.Controllers
         {
             try
             {
-                var result = _dal.GetAllAssignments();
-                return Ok(result);
+                return Ok(_dal.GetAllAssignments());
             }
             catch (Exception ex)
             {
@@ -41,11 +38,27 @@ namespace ShiftMaster.Controllers
                 bool success = _dal.AddAssignment(assignment);
                 if (success)
                     return Ok(new { message = "השיבוץ נוצר בהצלחה" });
-                return BadRequest(new { message = "נכשל ביצירת השיבוץ" });
+                return BadRequest(new { message = "העובד כבר משובץ למשמרת זו" });
             }
             catch (Exception ex)
             {
                 return StatusCode(500, new { message = "שגיאה בהוספת שיבוץ", error = ex.Message });
+            }
+        }
+
+        [HttpDelete("{id}")]
+        public IActionResult Delete(int id)
+        {
+            try
+            {
+                bool success = _dal.DeleteAssignment(id);
+                if (success)
+                    return Ok(new { message = "השיבוץ הוסר בהצלחה" });
+                return NotFound(new { message = "השיבוץ לא נמצא" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בהסרת שיבוץ", error = ex.Message });
             }
         }
     }

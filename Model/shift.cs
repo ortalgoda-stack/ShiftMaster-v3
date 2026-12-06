@@ -4,22 +4,15 @@ namespace Model
 {
     public class Shift : BaseEntity
     {
-        public string ShiftName { get; set; } = string.Empty;
-        public DateTime StartTime { get; set; }
-        public DateTime EndTime { get; set; }
-        public int RequiredEmployees { get; set; } = 1;
+        public int BranchId { get; set; } = 1;
+        public string Department { get; set; } = string.Empty; // עמדת עבודה: טלפנות, משרד, שער וכו'
+        public string ShiftType { get; set; } = string.Empty;  // בוקר, צהריים, ערב, לילה
+        public DateTime ShiftDate { get; set; } = DateTime.Today;
+        public TimeSpan StartTime { get; set; }
+        public TimeSpan EndTime { get; set; }
+        public int RequiredWorkers { get; set; } = 1;
         public bool IsActive { get; set; } = true;
 
         public Shift() : base() { }
-
-        public Shift(int id, string shiftName, DateTime startTime, DateTime endTime, int requiredEmployees = 1, bool isActive = true)
-            : base(id)
-        {
-            ShiftName = shiftName;
-            StartTime = startTime;
-            EndTime = endTime;
-            RequiredEmployees = requiredEmployees;
-            IsActive = isActive;
-        }
     }
 }

@@ -7,18 +7,26 @@
 <header class="p-3 mb-3 border-bottom bg-white shadow-sm" dir="rtl">
     <div class="container d-flex flex-wrap align-items-center justify-content-between">
 
-        <!-- לוגו שמוביל לדף הבית המתאים לתפקיד -->
         <a href="@GetHomeUrl()" class="d-flex align-items-center mb-2 mb-lg-0 text-dark text-decoration-none fw-bold fs-4 gap-2">
             <span class="bg-primary text-white p-2 rounded-3 fs-5">ShiftMaster</span>
             <span class="fs-6 text-muted font-normal ms-2">ניהול משמרות חכם</span>
         </a>
 
-        <!-- תפריט ניווט דינמי בהתאם לתפקיד המשתמש המחובר -->
         <ul class="nav col-12 col-lg-auto me-lg-auto mb-2 justify-content-center mb-md-0 fw-semibold">
-            @if (ActiveRoleId == 1)
+            @if (ActiveRoleId == 4)
             {
-                <!-- תפריט מנהל מערכת (Admin) -->
+                <!-- תפריט מנהלת מערכת ראשית (SuperAdmin) -->
+                <li><a href="/superadmin" class="nav-link px-3 link-primary">👑 פיקוד ראשי (סניפים)</a></li>
+                <li><a href="/admin" class="nav-link px-3 link-dark">🏠 לוח בקרה</a></li>
+                <li><a href="/admin/departments" class="nav-link px-3 link-dark">🏢 ניהול מחלקות</a></li>
+                <li><a href="/admin/users" class="nav-link px-3 link-dark">👥 כל המשתמשים</a></li>
+                <li><a href="/manager/shifts" class="nav-link px-3 link-dark">📅 לוח שיבוצים</a></li>
+            }
+            else if (ActiveRoleId == 1)
+            {
+                <!-- תפריט מנהל עבודה (Admin) -->
                 <li><a href="/admin" class="nav-link px-3 link-primary">🏠 לוח בקרה ראשי</a></li>
+                <li><a href="/admin/departments" class="nav-link px-3 link-dark">🏢 ניהול מחלקות</a></li>
                 <li><a href="/admin/users" class="nav-link px-3 link-dark">👥 ניהול משתמשים והרשאות</a></li>
                 <li><a href="/manager/shifts" class="nav-link px-3 link-dark">📅 לוח שיבוצים</a></li>
             }
@@ -27,16 +35,17 @@
                 <!-- תפריט מנהל משמרת (Manager) -->
                 <li><a href="/manager" class="nav-link px-3 link-primary">🏠 לוח בקרה מנהל</a></li>
                 <li><a href="/manager/shifts" class="nav-link px-3 link-dark">📅 ניהול משמרות ושיבוצים</a></li>
+                <li><a href="/employee/salary" class="nav-link px-3 link-dark">💰 שעות ושכר</a></li>
             }
             else if (ActiveRoleId == 2)
             {
                 <!-- תפריט עובד (Employee) -->
                 <li><a href="/employee" class="nav-link px-3 link-primary">🏠 המשמרות שלי</a></li>
                 <li><a href="/employee/availability" class="nav-link px-3 link-dark">📝 הגשת זמינות ואילוצים</a></li>
+                <li><a href="/employee/salary" class="nav-link px-3 link-dark">💰 שעות ושכר</a></li>
             }
             else
             {
-                <!-- תפריט ציבורי לאורחים לא מחוברים -->
                 <li><a href="/" class="nav-link px-3 link-primary">דף הבית</a></li>
                 <li><a href="#" class="nav-link px-3 link-dark">תוכניות</a></li>
                 <li><a href="#" class="nav-link px-3 link-dark">אודות</a></li>
@@ -44,7 +53,6 @@
             }
         </ul>
 
-        <!-- כפתורי התחברות / אזור אישי -->
         <div class="text-end d-flex align-items-center gap-2">
             @if (!string.IsNullOrEmpty(ActiveUsername))
             {
@@ -65,15 +73,12 @@
 @code {
     private User? currentUser;
 
-    // חישוב שם המשתמש הפעיל מתוך Session או localStorage
     private string? ActiveUsername => Session.IsLoggedIn ? Session.Username : currentUser?.Username;
-
-    // חישוב תפקיד המשתמש הפעיל מתוך Session או localStorage
     private int ActiveRoleId => Session.IsLoggedIn ? Session.RoleId : (currentUser?.RoleId ?? 0);
 
-    // קביעת כתובת דף הבית בלחיצה על הלוגו לפי תפקיד
     private string GetHomeUrl() => ActiveRoleId switch
     {
+        4 => "/superadmin",
         1 => "/admin",
         3 => "/manager",
         2 => "/employee",
@@ -90,20 +95,14 @@
                 if (!string.IsNullOrEmpty(userJson))
                 {
                     currentUser = System.Text.Json.JsonSerializer.Deserialize<User>(userJson);
-
-                    // סנכרון UserSession במידה ובוצע רענון דף (F5)
                     if (currentUser != null && !Session.IsLoggedIn)
                     {
                         Session.Login(currentUser);
                     }
-
-                    StateHasChanged(); // רענון התצוגה לאחר טעינת המשתמש
+                    StateHasChanged();
                 }
             }
-            catch
-            {
-                // במידה ואין משתמש ב-localStorage
-            }
+            catch { }
         }
     }
 

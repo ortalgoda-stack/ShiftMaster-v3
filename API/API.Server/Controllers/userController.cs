@@ -41,17 +41,12 @@ namespace API.Server.Controllers
         {
             if (user == null)
             {
-                Console.WriteLine("[Register] Failed, missing user data");
                 return BadRequest(new { message = "נתוני הרשמה אינם תקינים" });
             }
 
-            // נוסף בגרסה 11: בדיקת תקינות גם בשרת
-            // הדף כבר בודק, אבל אפשר לשלוח בקשה ל-API גם בלי הדף
             List<string> errors = UserValidator.Validate(user);
             if (errors.Count > 0)
             {
-                Console.WriteLine($"[Register] Failed, invalid data: {user.Username}");
-                // קוד 400: בקשה שגויה. התשובה כוללת את רשימת השגיאות
                 return BadRequest(errors);
             }
 
@@ -59,14 +54,11 @@ namespace API.Server.Controllers
             {
                 if (!string.IsNullOrWhiteSpace(user.Username) && await _userDal.IsUsernameExistsAsync(user.Username))
                 {
-                    Console.WriteLine($"[Register] Failed, username taken: {user.Username}");
                     return BadRequest(new { message = "שם המשתמש כבר קיים במערכת" });
                 }
 
-                bool exists = await _userDal.IsEmailExistsAsync(user.Email);
-                if (exists)
+                if (await _userDal.IsEmailExistsAsync(user.Email))
                 {
-                    Console.WriteLine($"[Register] Failed, email taken: {user.Email}");
                     return BadRequest(new { message = "כתובת האימייל כבר קיימת במערכת" });
                 }
 
@@ -96,10 +88,14 @@ namespace API.Server.Controllers
                 var user = await _userDal.LoginAsync(request.Email, request.Password);
                 if (user == null)
                 {
-                    return Unauthorized(new { message = "שם המשתמש או הסיסמה שגויים" });
+                    return Unauthorized(new { message = "שם המשתמש או הסיסמה שגויים." });
                 }
 
-                // ריקון הסיסמה/גיבוב לפני החזרת המשתמש מה-API
+                if (!user.IsActive)
+                {
+                    return StatusCode(403, new { message = "חשבונך ממתין לאישור מנהל העבודה. ניתן יהיה להתחבר לאחר האישור." });
+                }
+
                 user.Password = string.Empty;
                 return Ok(user);
             }
@@ -126,11 +122,89 @@ namespace API.Server.Controllers
                 return StatusCode(500, new { message = "שגיאה בביטול המשתמש", error = ex.Message });
             }
         }
-    }
 
-    public class LoginRequest
-    {
-        public string Email { get; set; } = string.Empty;
-        public string Password { get; set; } = string.Empty;
+        [HttpPut("{id}/activate")]
+        public async Task<IActionResult> ActivateUser(int id)
+        {
+            try
+            {
+                bool success = await _userDal.ActivateUserAsync(id);
+                if (success)
+                {
+                    return Ok(new { message = "המשתמש אושר והופעל בהצלחה!" });
+                }
+                return NotFound(new { message = "המשתמש לא נמצא" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בהפעלת המשתמש", error = ex.Message });
+            }
+        }
+
+        [HttpPut("{id}/role/{roleId}")]
+        public async Task<IActionResult> UpdateUserRole(int id, int roleId)
+        {
+            if (roleId < 1 || roleId > 4)
+            {
+                return BadRequest(new { message = "מזהה תפקיד לא תקין" });
+            }
+
+            try
+            {
+                bool success = await _userDal.UpdateUserRoleAsync(id, roleId);
+                if (success)
+                {
+                    return Ok(new { message = "תפקיד המשתמש עודכן בהצלחה!" });
+                }
+                return NotFound(new { message = "המשתמש לא נמצא" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בעדכון תפקיד המשתמש", error = ex.Message });
+            }
+        }
+
+        [HttpPut("{id}/branch/{branchId}")]
+        public async Task<IActionResult> UpdateUserBranch(int id, int branchId)
+        {
+            if (branchId <= 0)
+            {
+                return BadRequest(new { message = "מזהה סניף לא תקין" });
+            }
+
+            try
+            {
+                bool success = await _userDal.UpdateUserBranchAsync(id, branchId);
+                if (success)
+                {
+                    return Ok(new { message = "סניף המשתמש עודכן בהצלחה!" });
+                }
+                return NotFound(new { message = "המשתמש לא נמצא" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בעדכון סניף המשתמש", error = ex.Message });
+            }
+        }
+
+        [HttpPut("{id}/departments")]
+        public async Task<IActionResult> UpdateUserDepartments(int id, [FromBody] List<int> departmentIds)
+        {
+            try
+            {
+                await _userDal.UpdateUserDepartmentsAsync(id, departmentIds ?? new List<int>());
+                return Ok(new { message = "מחלקות העובד עודכנו בהצלחה!" });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new { message = "שגיאה בעדכון מחלקות העובד", error = ex.Message });
+            }
+        }
+
+        public class LoginRequest
+        {
+            public string Email { get; set; } = string.Empty;
+            public string Password { get; set; } = string.Empty;
+        }
     }
 }

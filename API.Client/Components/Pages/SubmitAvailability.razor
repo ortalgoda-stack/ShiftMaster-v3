@@ -1,9 +1,11 @@
 ﻿@page "/employee/availability"
+@using System.Net.Http.Json
+@using System.Globalization
 @using API.Client.Services
 @inject UserSession Session
 @inject NavigationManager Navigation
+@inject HttpClient Http
 
-@* דף הגשת זמינות ואילוצים לעובד (Employee) - לוח כרטיסים שבועי אינטראקטיבי בעיצוב Stitch *@
 @if (isAuthorized)
 {
     <div class="sm-dark-landing p-3 p-md-4" dir="rtl">
@@ -30,7 +32,7 @@
                     <span class="rounded-circle" style="width: 8px; height: 8px; background-color: #4cd7f6; box-shadow: 0 0 8px #4cd7f6;"></span>
                     <span class="material-symbols-outlined fs-5" style="color: #4cd7f6;">timer</span>
                     <span style="color: #c7c4d7;">חלון ההגשה נסגר בעוד:</span>
-                    <strong style="color: #4cd7f6;">3 ימים ו-14 שעות</strong>
+                    <strong style="color: #4cd7f6;">@GetDeadlineCountdown()</strong>
                     <span style="color: #908fa0;">(יום ה׳ 20:00)</span>
                 </div>
             </div>
@@ -39,30 +41,46 @@
             <section class="sm-dark-panel mb-4">
                 <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-4">
                     <div>
-                        <h1 class="fw-bold text-white mb-2">הגשת זמינות ואילוצים לשבוע הבא</h1>
+                        <h1 class="fw-bold text-white mb-2">הגשת זמינות ואילוצים לסידור העבודה</h1>
                         <p class="mb-0" style="color: #c7c4d7; max-width: 680px;">
                             בחירת ימים ומשמרות זמינות, ציון מגבלות ואילוצים מיוחדים לטובת שיבוץ מדויק על ידי מנהל המשמרת.
                         </p>
                     </div>
 
-                    <div class="rounded-4 px-4 py-3 d-flex align-items-center gap-3"
+                    @* בורר שבוע יעד *@
+                    <div class="rounded-4 px-3 py-2 d-flex align-items-center gap-2"
                          style="background-color: #262a34; border: 1px solid rgba(192, 193, 255, 0.25);">
+                        <button type="button" class="btn btn-sm text-secondary border-0" title="שבוע קודם" @onclick="PreviousWeekAsync" disabled="@isLoading">
+                            <span class="material-symbols-outlined fs-5">chevron_right</span>
+                        </button>
                         <span class="material-symbols-outlined fs-3" style="color: #c0c1ff;">calendar_month</span>
-                        <div>
-                            <small class="d-block" style="color: #908fa0;">שבוע יעד לשיבוץ</small>
-                            <strong class="text-white">שבוע 45: 03 נובמבר - 09 נובמבר</strong>
+                        <div class="px-1">
+                            <small class="d-block" style="color: #908fa0;">
+                                שבוע יעד לשיבוץ (שבוע @GetIsoWeekNumber(selectedWeekStart))
+                            </small>
+                            <strong class="text-white">
+                                @selectedWeekStart.ToString("dd/MM") – @selectedWeekStart.AddDays(6).ToString("dd/MM/yyyy")
+                            </strong>
                         </div>
+                        <button type="button" class="btn btn-sm text-secondary border-0" title="שבוע הבא" @onclick="NextWeekAsync" disabled="@isLoading">
+                            <span class="material-symbols-outlined fs-5">chevron_left</span>
+                        </button>
                     </div>
                 </div>
             </section>
 
-            @* הודעת אישור לאחר שליחת הטופס *@
-            @if (isSubmitted)
+            @* הודעת משוב לאחר שליחה או שגיאה *@
+            @if (!string.IsNullOrEmpty(feedbackMessage))
             {
-                <div class="rounded-4 p-3 mb-4 d-flex align-items-center gap-3 fw-semibold"
-                     style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6; border: 1px solid rgba(76, 215, 246, 0.4);">
-                    <span class="material-symbols-outlined fs-4">task_alt</span>
-                    <span>הזמינות והאילוצים שלך לשבוע הקרוב נשמרו והוגשו בהצלחה למנהל המשמרת!</span>
+                <div class="rounded-4 p-3 mb-4 d-flex justify-content-between align-items-center gap-3 fw-semibold"
+                     style="background-color: @(isError ? "rgba(147, 0, 10, 0.45)" : "rgba(0, 158, 185, 0.25)");
+                    color: @(isError ? "#ffb4ab" : "#4cd7f6");
+                    border: 1px solid @(isError ? "rgba(255, 180, 171, 0.45)" : "rgba(76, 215, 246, 0.4)");">
+                    <div class="d-flex align-items-center gap-2">
+                        <span class="material-symbols-outlined fs-4">@(isError ? "error" : "task_alt")</span>
+                        <span>@feedbackMessage</span>
+                    </div>
+                    <button type="button" class="btn-close btn-close-white" @onclick="() => feedbackMessage = null"></button>
                 </div>
             }
 
@@ -146,9 +164,9 @@
                     <div class="sm-dark-card d-flex flex-column justify-content-between position-relative overflow-hidden">
                         <div class="d-flex justify-content-between align-items-start">
                             <div>
-                                <div class="small" style="color: #c7c4d7;">סטטוס הגשה אחרון</div>
+                                <div class="small" style="color: #c7c4d7;">סטטוס הגשה לשבוע זה</div>
                                 <div class="fs-4 fw-bold my-1" style="color: @(isSubmitted ? "#4cd7f6" : "#e9ddff");">
-                                    @(isSubmitted ? "הוגש למנהל ✓" : "טיוטה נוכחית")
+                                    @(isSubmitted ? "שמור במסד הנתונים ✓" : "טיוטה שטרם נשמרה")
                                 </div>
                             </div>
                             <div class="rounded-3 p-2 d-flex align-items-center justify-content-center"
@@ -157,7 +175,7 @@
                             </div>
                         </div>
                         <div class="mt-2 small" style="color: #908fa0;">
-                            עובד מחובר: @(Session.Username ?? "דניאל לוי")
+                            עובד מחובר: @(Session.Username ?? "עובד מערכת")
                         </div>
                         <div class="position-absolute bottom-0 start-0 end-0" style="height: 3px; background-color: #571bc1;"></div>
                     </div>
@@ -166,7 +184,6 @@
 
             @* לוח כרטיסי 7 ימים אינטראקטיבי *@
             <section class="sm-dark-panel">
-                @* כותרת ומקרא צבעים *@
                 <div class="d-flex flex-column flex-lg-row justify-content-between align-items-lg-center gap-3 pb-3 mb-4 border-bottom border-secondary border-opacity-25">
                     <div>
                         <div class="d-flex align-items-center gap-2">
@@ -192,128 +209,143 @@
                     </div>
                 </div>
 
-                @* גריד 7 כרטיסי ימים *@
-                <div class="row g-3">
-                    @foreach (var day in weekDays)
-                    {
-                        var cardBorder = day.IsConstraint
-                            ? "border: 1px solid rgba(255, 180, 171, 0.45);"
-                            : (day.Morning || day.Evening ? "border: 1px solid rgba(76, 215, 246, 0.25);" : "border: 1px solid rgba(192, 193, 255, 0.12);");
+                @if (isLoading)
+                {
+                    <div class="text-center py-5 text-white">
+                        <div class="spinner-border text-info mb-2" role="status"></div>
+                        <div>טוען נתוני זמינות ואילוצים שמורים...</div>
+                    </div>
+                }
+                else
+                {
+                    <div class="row g-3">
+                        @foreach (var day in weekDays)
+                        {
+                            var cardBorder = day.IsConstraint
+                                ? "border: 1px solid rgba(255, 180, 171, 0.45);"
+                                : (day.Morning || day.Evening ? "border: 1px solid rgba(76, 215, 246, 0.25);" : "border: 1px solid rgba(192, 193, 255, 0.12);");
 
-                        <div class="col-12 col-md-6 col-lg-4 col-xl">
-                            <div class="rounded-4 p-3 h-100 d-flex flex-column gap-2"
-                                 style="background-color: #1c1f29; @cardBorder">
+                            <div class="col-12 col-md-6 col-lg-4 col-xl">
+                                <div class="rounded-4 p-3 h-100 d-flex flex-column gap-2"
+                                     style="background-color: #1c1f29; @cardBorder">
 
-                                @* כותרת יום *@
-                                <div class="d-flex justify-content-between align-items-center pb-2 border-bottom border-secondary border-opacity-25">
-                                    <div>
-                                        <div class="fw-bold text-white">@day.DayName</div>
-                                        <small style="color: #908fa0;">@day.DateText</small>
+                                    @* כותרת יום *@
+                                    <div class="d-flex justify-content-between align-items-center pb-2 border-bottom border-secondary border-opacity-25">
+                                        <div>
+                                            <div class="fw-bold text-white">@day.DayName</div>
+                                            <small style="color: #908fa0;">@day.DateText</small>
+                                        </div>
+                                        @if (day.IsConstraint)
+                                        {
+                                            <span class="badge rounded-2" style="background-color: rgba(147, 0, 10, 0.45); color: #ffb4ab;">אילוץ</span>
+                                        }
+                                        else if (day.Morning || day.Evening)
+                                        {
+                                            <span class="badge rounded-2" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">זמין</span>
+                                        }
+                                        else
+                                        {
+                                            <span class="badge rounded-2" style="background-color: #262a34; color: #908fa0;">פנוי</span>
+                                        }
                                     </div>
-                                    @if (day.IsConstraint)
-                                    {
-                                        <span class="badge rounded-2" style="background-color: rgba(147, 0, 10, 0.45); color: #ffb4ab;">אילוץ</span>
-                                    }
-                                    else if (day.Morning || day.Evening)
-                                    {
-                                        <span class="badge rounded-2" style="background-color: rgba(0, 158, 185, 0.25); color: #4cd7f6;">זמין</span>
-                                    }
-                                    else
-                                    {
-                                        <span class="badge rounded-2" style="background-color: #262a34; color: #908fa0;">פנוי</span>
-                                    }
+
+                                    @* כפתור משמרת בוקר *@
+                                    <button type="button"
+                                            disabled="@day.IsConstraint"
+                                            @onclick="() => ToggleMorningClick(day)"
+                                            class="btn text-end p-2 rounded-3 w-100 border-0"
+                                            style="@(day.Morning
+                                                                                        ? "background: linear-gradient(270deg, rgba(76,215,246,0.2) 0%, #262a34 100%); box-shadow: 0 0 12px rgba(76,215,246,0.2);"
+                                                                                        : "background-color: #141720; opacity: " + (day.IsConstraint ? "0.4" : "0.85") + ";")">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="small fw-bold" style="color: @(day.Morning ? "#4cd7f6" : "#dfe2ef");">משמרת בוקר</span>
+                                            <span class="material-symbols-outlined fs-6" style="color: @(day.Morning ? "#4cd7f6" : "#908fa0");">
+                                                @(day.Morning ? "check_circle" : "radio_button_unchecked")
+                                            </span>
+                                        </div>
+                                        <small class="d-block" style="color: #c7c4d7; font-size: 0.72rem;">08:00 - 16:00</small>
+                                        <small class="d-block mt-1 fw-semibold" style="color: @(day.Morning ? "#4cd7f6" : "#908fa0"); font-size: 0.7rem;">
+                                            @(day.Morning ? "זמין ✓" : "לחץ לבחירה")
+                                        </small>
+                                    </button>
+
+                                    @* כפתור משמרת ערב *@
+                                    <button type="button"
+                                            disabled="@day.IsConstraint"
+                                            @onclick="() => ToggleEveningClick(day)"
+                                            class="btn text-end p-2 rounded-3 w-100 border-0"
+                                            style="@(day.Evening
+                                                                                        ? "background: linear-gradient(270deg, rgba(128,131,255,0.25) 0%, #262a34 100%); box-shadow: 0 0 12px rgba(128,131,255,0.25);"
+                                                                                        : "background-color: #141720; opacity: " + (day.IsConstraint ? "0.4" : "0.85") + ";")">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="small fw-bold" style="color: @(day.Evening ? "#c0c1ff" : "#dfe2ef");">משמרת ערב</span>
+                                            <span class="material-symbols-outlined fs-6" style="color: @(day.Evening ? "#c0c1ff" : "#908fa0");">
+                                                @(day.Evening ? "check_circle" : "radio_button_unchecked")
+                                            </span>
+                                        </div>
+                                        <small class="d-block" style="color: #c7c4d7; font-size: 0.72rem;">16:00 - 00:00</small>
+                                        <small class="d-block mt-1 fw-semibold" style="color: @(day.Evening ? "#c0c1ff" : "#908fa0"); font-size: 0.7rem;">
+                                            @(day.Evening ? "זמין ✓" : "לחץ לבחירה")
+                                        </small>
+                                    </button>
+
+                                    @* כפתור סימון אילוץ יומי *@
+                                    <button type="button"
+                                            @onclick="() => ToggleConstraintClick(day)"
+                                            class="btn text-end p-2 rounded-3 w-100 border-0"
+                                            style="@(day.IsConstraint
+                                                                                        ? "background-color: rgba(147, 0, 10, 0.45); box-shadow: 0 0 12px rgba(255,180,171,0.2);"
+                                                                                        : "background-color: #262a34;")">
+                                        <div class="d-flex justify-content-between align-items-center">
+                                            <span class="small fw-bold" style="color: @(day.IsConstraint ? "#ffb4ab" : "#c7c4d7");">
+                                                @(day.IsConstraint ? "אילוץ פעיל 🚫" : "סימון אילוץ")
+                                            </span>
+                                            <span class="material-symbols-outlined fs-6" style="color: @(day.IsConstraint ? "#ffb4ab" : "#908fa0");">
+                                                block
+                                            </span>
+                                        </div>
+                                    </button>
+
+                                    @* שדה סיבת אילוץ / הערה ליום *@
+                                    <div class="mt-auto pt-1">
+                                        <div class="sm-dark-input-group">
+                                            <input type="text"
+                                                   class="form-control form-control-sm"
+                                                   style="font-size: 0.75rem;"
+                                                   placeholder="@(day.IsConstraint ? "סיבת האילוץ (לימודים, חופש)..." : "הערה ליום זה...")"
+                                                   value="@day.Note"
+                                                   @onchange="@(e => { day.Note = e.Value?.ToString() ?? string.Empty; isSubmitted = false; })" />
+                                        </div>
+                                    </div>
+
                                 </div>
-
-                                @* כפתור משמרת בוקר *@
-                                <button type="button"
-                                        disabled="@day.IsConstraint"
-                                        @onclick="() => ToggleMorningClick(day)"
-                                        class="btn text-end p-2 rounded-3 w-100 border-0"
-                                        style="@(day.Morning
-                                            ? "background: linear-gradient(270deg, rgba(76,215,246,0.2) 0%, #262a34 100%); box-shadow: 0 0 12px rgba(76,215,246,0.2);"
-                                            : "background-color: #141720; opacity: " + (day.IsConstraint ? "0.4" : "0.85") + ";")">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <span class="small fw-bold" style="color: @(day.Morning ? "#4cd7f6" : "#dfe2ef");">משמרת בוקר</span>
-                                        <span class="material-symbols-outlined fs-6" style="color: @(day.Morning ? "#4cd7f6" : "#908fa0");">
-                                            @(day.Morning ? "check_circle" : "radio_button_unchecked")
-                                        </span>
-                                    </div>
-                                    <small class="d-block" style="color: #c7c4d7; font-size: 0.72rem;">08:00 - 16:00</small>
-                                    <small class="d-block mt-1 fw-semibold" style="color: @(day.Morning ? "#4cd7f6" : "#908fa0"); font-size: 0.7rem;">
-                                        @(day.Morning ? "זמין ✓" : "לחץ לבחירה")
-                                    </small>
-                                </button>
-
-                                @* כפתור משמרת ערב *@
-                                <button type="button"
-                                        disabled="@day.IsConstraint"
-                                        @onclick="() => ToggleEveningClick(day)"
-                                        class="btn text-end p-2 rounded-3 w-100 border-0"
-                                        style="@(day.Evening
-                                            ? "background: linear-gradient(270deg, rgba(128,131,255,0.25) 0%, #262a34 100%); box-shadow: 0 0 12px rgba(128,131,255,0.25);"
-                                            : "background-color: #141720; opacity: " + (day.IsConstraint ? "0.4" : "0.85") + ";")">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <span class="small fw-bold" style="color: @(day.Evening ? "#c0c1ff" : "#dfe2ef");">משמרת ערב</span>
-                                        <span class="material-symbols-outlined fs-6" style="color: @(day.Evening ? "#c0c1ff" : "#908fa0");">
-                                            @(day.Evening ? "check_circle" : "radio_button_unchecked")
-                                        </span>
-                                    </div>
-                                    <small class="d-block" style="color: #c7c4d7; font-size: 0.72rem;">16:00 - 00:00</small>
-                                    <small class="d-block mt-1 fw-semibold" style="color: @(day.Evening ? "#c0c1ff" : "#908fa0"); font-size: 0.7rem;">
-                                        @(day.Evening ? "זמין ✓" : "לחץ לבחירה")
-                                    </small>
-                                </button>
-
-                                @* כפתור סימון אילוץ יומי *@
-                                <button type="button"
-                                        @onclick="() => ToggleConstraintClick(day)"
-                                        class="btn text-end p-2 rounded-3 w-100 border-0"
-                                        style="@(day.IsConstraint
-                                            ? "background-color: rgba(147, 0, 10, 0.45); box-shadow: 0 0 12px rgba(255,180,171,0.2);"
-                                            : "background-color: #262a34;")">
-                                    <div class="d-flex justify-content-between align-items-center">
-                                        <span class="small fw-bold" style="color: @(day.IsConstraint ? "#ffb4ab" : "#c7c4d7");">
-                                            @(day.IsConstraint ? "אילוץ פעיל 🚫" : "סימון אילוץ")
-                                        </span>
-                                        <span class="material-symbols-outlined fs-6" style="color: @(day.IsConstraint ? "#ffb4ab" : "#908fa0");">
-                                            block
-                                        </span>
-                                    </div>
-                                </button>
-
-                                @* שדה הערה ליום *@
-                                <div class="mt-auto pt-1">
-                                    <div class="sm-dark-input-group">
-                                        <input type="text"
-                                               class="form-control form-control-sm"
-                                               style="font-size: 0.75rem;"
-                                               placeholder="הערה ליום זה..."
-                                               @bind="day.Note" />
-                                    </div>
-                                </div>
-
                             </div>
+                        }
+                    </div>
+
+                    @* הערות כלליות וכפתור שליחה *@
+                    <div class="mt-4 pt-4 border-top border-secondary border-opacity-25">
+                        <label class="form-label fw-semibold text-white small">הערות כלליות למנהל המשמרת (אופציונלי)</label>
+                        <div class="sm-dark-input-group mb-3">
+                            <textarea class="form-control"
+                                      rows="2"
+                                      placeholder="לדוגמה: מעדיף לא לשבץ ערב ואחריו בוקר ברצף..."
+                                      @bind="generalNotes"></textarea>
                         </div>
-                    }
-                </div>
 
-                @* הערות כלליות וכפתור שליחה *@
-                <div class="mt-4 pt-4 border-top border-secondary border-opacity-25">
-                    <label class="form-label fw-semibold text-white small">הערות כלליות למנהל המשמרת (אופציונלי)</label>
-                    <div class="sm-dark-input-group mb-3">
-                        <textarea class="form-control"
-                                  rows="2"
-                                  placeholder="לדוגמה: מעדיף לא לשבץ ערב ואחריו בוקר ברצף..."
-                                  @bind="generalNotes"></textarea>
-                    </div>
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                            <button type="button" class="sm-btn-dark-secondary px-3 py-2" @onclick="ClearWeekSelections" disabled="@isSaving">
+                                <span class="material-symbols-outlined fs-5">restart_alt</span>
+                                <span>נקה בחירות</span>
+                            </button>
 
-                    <div class="d-flex flex-wrap justify-content-end gap-2">
-                        <button type="button" class="sm-btn-glow px-4 py-2" @onclick="SubmitForm">
-                            <span class="material-symbols-outlined fs-5">send</span>
-                            <span>שמירה והגשת זמינות למנהל</span>
-                        </button>
+                            <button type="button" class="sm-btn-glow px-4 py-2" @onclick="SubmitFormAsync" disabled="@isSaving">
+                                <span class="material-symbols-outlined fs-5">send</span>
+                                <span>@(isSaving ? "שומר ב-MySQL..." : "שמירה והגשת זמינות למנהל")</span>
+                            </button>
+                        </div>
                     </div>
-                </div>
+                }
             </section>
 
         </div>
@@ -321,43 +353,28 @@
 }
 
 @code {
-    // דגל המציין האם המשתמש מורשה לצפות בדף
     private bool isAuthorized = false;
-
-    // חיווי האם הטופס נשלח
+    private bool isLoading = true;
+    private bool isSaving = false;
     private bool isSubmitted = false;
+    private bool isError = false;
+    private string? feedbackMessage;
 
-    // הערות כלליות למנהל
+    private DateTime selectedWeekStart;
     private string generalNotes = string.Empty;
+    private List<DayAvailability> weekDays = new();
 
-    // רשימת ימי השבוע להגשה (נתונים סטטיים התחלתיים לדוגמה)
-    private List<DayAvailability> weekDays = new()
-    {
-        new("ראשון", "03/11", true, false, false, ""),
-        new("שני", "04/11", true, true, false, ""),
-        new("שלישי", "05/11", false, false, true, "מבחן סוף סמסטר"),
-        new("רביעי", "06/11", false, true, false, ""),
-        new("חמישי", "07/11", true, false, false, ""),
-        new("שישי", "08/11", false, false, false, "משמרת מקוצרת"),
-        new("שבת", "09/11", false, false, false, "")
-    };
-
-    // חישוב דינמי של כמות המשמרות הזמינות שסומנו
     private int AvailableShiftsCount => weekDays.Sum(d => (d.Morning ? 1 : 0) + (d.Evening ? 1 : 0));
-
-    // חישוב דינמי של כמות ימי האילוץ שסומנו
     private int ConstraintsCount => weekDays.Count(d => d.IsConstraint);
 
-    protected override void OnInitialized()
+    protected override async Task OnInitializedAsync()
     {
-        // בדיקת התחברות
         if (!Session.IsLoggedIn)
         {
             Navigation.NavigateTo("/login");
             return;
         }
 
-        // בדיקת הרשאה: עובד (RoleId == 2) או מנהל מערכת לבדיקות (RoleId == 1)
         if (Session.RoleId != 2 && Session.RoleId != 1)
         {
             Navigation.NavigateTo("/access-denied");
@@ -365,6 +382,197 @@
         }
 
         isAuthorized = true;
+        selectedWeekStart = GetStartOfWeek(DateTime.Today).AddDays(7);
+        await LoadWeekDataAsync();
+    }
+
+    private async Task LoadWeekDataAsync()
+    {
+        isLoading = true;
+        feedbackMessage = null;
+        isSubmitted = false;
+
+        BuildEmptyWeekDays();
+
+        try
+        {
+            DateTime weekEnd = selectedWeekStart.AddDays(6);
+
+            // שליפת זמינויות קיימות מהשרת
+            var allAvailabilities = await Http.GetFromJsonAsync<List<AvailabilityItem>>("api/Availability") ?? new();
+            var myWeekAvailabilities = allAvailabilities
+                .Where(a => a.UserId == Session.UserId &&
+                            a.AvailableDate.Date >= selectedWeekStart.Date &&
+                            a.AvailableDate.Date <= weekEnd.Date &&
+                            a.IsAvailable)
+                .ToList();
+
+            // שליפת אילוצים קיימים מהשרת
+            var allConstraints = await Http.GetFromJsonAsync<List<ConstraintItem>>("api/Constraint") ?? new();
+            var myWeekConstraints = allConstraints
+                .Where(c => c.UserId == Session.UserId &&
+                            c.ConstraintDate.Date >= selectedWeekStart.Date &&
+                            c.ConstraintDate.Date <= weekEnd.Date)
+                .ToList();
+
+            foreach (var day in weekDays)
+            {
+                var dayConstraint = myWeekConstraints.FirstOrDefault(c => c.ConstraintDate.Date == day.Date.Date);
+                if (dayConstraint != null)
+                {
+                    day.IsConstraint = true;
+                    day.Note = dayConstraint.Reason ?? string.Empty;
+                    day.Morning = false;
+                    day.Evening = false;
+                }
+                else
+                {
+                    day.Morning = myWeekAvailabilities.Any(a => a.AvailableDate.Date == day.Date.Date && a.ShiftType == "בוקר");
+                    day.Evening = myWeekAvailabilities.Any(a => a.AvailableDate.Date == day.Date.Date && a.ShiftType == "ערב");
+                }
+            }
+
+            if (myWeekAvailabilities.Count > 0 || myWeekConstraints.Count > 0)
+            {
+                isSubmitted = true;
+            }
+        }
+        catch
+        {
+            // אם טרם הוגשו נתונים או שהטבלה ריקה, נשארת טיוטה נקייה
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task SubmitFormAsync()
+    {
+        isSaving = true;
+        feedbackMessage = null;
+        isError = false;
+
+        try
+        {
+            var availabilityEntries = new List<AvailabilityItem>();
+            var constraintEntries = new List<ConstraintItem>();
+
+            foreach (var day in weekDays)
+            {
+                if (day.IsConstraint)
+                {
+                    string reasonText = string.IsNullOrWhiteSpace(day.Note)
+                        ? (string.IsNullOrWhiteSpace(generalNotes) ? "אילוץ אישי" : generalNotes.Trim())
+                        : day.Note.Trim();
+
+                    constraintEntries.Add(new ConstraintItem
+                    {
+                        UserId = Session.UserId,
+                        ConstraintDate = day.Date.Date,
+                        Reason = reasonText,
+                        Status = "Pending"
+                    });
+                }
+                else
+                {
+                    if (day.Morning)
+                    {
+                        availabilityEntries.Add(new AvailabilityItem
+                        {
+                            UserId = Session.UserId,
+                            AvailableDate = day.Date.Date,
+                            ShiftType = "בוקר",
+                            IsAvailable = true
+                        });
+                    }
+
+                    if (day.Evening)
+                    {
+                        availabilityEntries.Add(new AvailabilityItem
+                        {
+                            UserId = Session.UserId,
+                            AvailableDate = day.Date.Date,
+                            ShiftType = "ערב",
+                            IsAvailable = true
+                        });
+                    }
+                }
+            }
+
+            var availPayload = new WeekAvailabilitySubmission
+            {
+                UserId = Session.UserId,
+                WeekStartDate = selectedWeekStart.Date,
+                Items = availabilityEntries
+            };
+
+            var constraintPayload = new WeekConstraintSubmission
+            {
+                UserId = Session.UserId,
+                WeekStartDate = selectedWeekStart.Date,
+                Items = constraintEntries
+            };
+
+            var availRes = await Http.PostAsJsonAsync("api/Availability/week", availPayload);
+            var constRes = await Http.PostAsJsonAsync("api/Constraint/week", constraintPayload);
+
+            if (availRes.IsSuccessStatusCode && constRes.IsSuccessStatusCode)
+            {
+                isSubmitted = true;
+                isError = false;
+                feedbackMessage = $"הזמינות ({availabilityEntries.Count} משמרות) והאילוצים ({constraintEntries.Count}) לשבוע {selectedWeekStart:dd/MM} – {selectedWeekStart.AddDays(6):dd/MM} נשמרו בהצלחה ב-MySQL!";
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = "אירעה שגיאה בשמירת הנתונים בשרת. ודאי שהבקרים AvailabilityController ו-ConstraintController מעודכנים.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בתקשורת עם השרת: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    private void BuildEmptyWeekDays()
+    {
+        weekDays = new List<DayAvailability>();
+        for (int i = 0; i < 7; i++)
+        {
+            DateTime d = selectedWeekStart.AddDays(i);
+            weekDays.Add(new DayAvailability(d, GetHebrewDayName(d.DayOfWeek), d.ToString("dd/MM"), false, false, false, ""));
+        }
+    }
+
+    private void ClearWeekSelections()
+    {
+        foreach (var day in weekDays)
+        {
+            day.Morning = false;
+            day.Evening = false;
+            day.IsConstraint = false;
+            day.Note = string.Empty;
+        }
+        generalNotes = string.Empty;
+        isSubmitted = false;
+    }
+
+    private async Task PreviousWeekAsync()
+    {
+        selectedWeekStart = selectedWeekStart.AddDays(-7);
+        await LoadWeekDataAsync();
+    }
+
+    private async Task NextWeekAsync()
+    {
+        selectedWeekStart = selectedWeekStart.AddDays(7);
+        await LoadWeekDataAsync();
     }
 
     private void ToggleMorningClick(DayAvailability day)
@@ -392,14 +600,44 @@
         isSubmitted = false;
     }
 
-    private void SubmitForm()
+    private DateTime GetStartOfWeek(DateTime date)
     {
-        isSubmitted = true;
+        int diff = (7 + (date.DayOfWeek - DayOfWeek.Sunday)) % 7;
+        return date.AddDays(-1 * diff).Date;
     }
 
-    // מחלקת עזר פנימית לייצוג שורת יום בטופס
+    private int GetIsoWeekNumber(DateTime date)
+    {
+        return ISOWeek.GetWeekOfYear(date);
+    }
+
+    private string GetDeadlineCountdown()
+    {
+        DateTime now = DateTime.Now;
+        int daysUntilThursday = ((int)DayOfWeek.Thursday - (int)now.DayOfWeek + 7) % 7;
+        DateTime deadline = now.Date.AddDays(daysUntilThursday).AddHours(20);
+        if (deadline <= now)
+            deadline = deadline.AddDays(7);
+
+        TimeSpan remaining = deadline - now;
+        return $"{remaining.Days} ימים ו-{remaining.Hours} שעות";
+    }
+
+    private string GetHebrewDayName(DayOfWeek day) => day switch
+    {
+        DayOfWeek.Sunday => "ראשון",
+        DayOfWeek.Monday => "שני",
+        DayOfWeek.Tuesday => "שלישי",
+        DayOfWeek.Wednesday => "רביעי",
+        DayOfWeek.Thursday => "חמישי",
+        DayOfWeek.Friday => "שישי",
+        DayOfWeek.Saturday => "שבת",
+        _ => ""
+    };
+
     private class DayAvailability
     {
+        public DateTime Date { get; set; }
         public string DayName { get; set; }
         public string DateText { get; set; }
         public bool Morning { get; set; }
@@ -407,8 +645,9 @@
         public bool IsConstraint { get; set; }
         public string Note { get; set; }
 
-        public DayAvailability(string dayName, string dateText, bool morning, bool evening, bool isConstraint, string note)
+        public DayAvailability(DateTime date, string dayName, string dateText, bool morning, bool evening, bool isConstraint, string note)
         {
+            Date = date;
             DayName = dayName;
             DateText = dateText;
             Morning = morning;
@@ -416,5 +655,37 @@
             IsConstraint = isConstraint;
             Note = note;
         }
+    }
+
+    private class AvailabilityItem
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public DateTime AvailableDate { get; set; }
+        public string ShiftType { get; set; } = string.Empty;
+        public bool IsAvailable { get; set; } = true;
+    }
+
+    private class ConstraintItem
+    {
+        public int Id { get; set; }
+        public int UserId { get; set; }
+        public DateTime ConstraintDate { get; set; }
+        public string? Reason { get; set; }
+        public string Status { get; set; } = "Pending";
+    }
+
+    private class WeekAvailabilitySubmission
+    {
+        public int UserId { get; set; }
+        public DateTime WeekStartDate { get; set; }
+        public List<AvailabilityItem> Items { get; set; } = new();
+    }
+
+    private class WeekConstraintSubmission
+    {
+        public int UserId { get; set; }
+        public DateTime WeekStartDate { get; set; }
+        public List<ConstraintItem> Items { get; set; } = new();
     }
 }

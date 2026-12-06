@@ -10,6 +10,7 @@ namespace API.Client.Services
         public string FullName { get; private set; } = string.Empty;
         public string Email { get; private set; } = string.Empty;
         public int RoleId { get; private set; }
+        public int BranchId { get; private set; } = 1;
 
         public bool IsLoggedIn => UserId > 0;
 
@@ -23,6 +24,7 @@ namespace API.Client.Services
             FullName = user.FullName ?? string.Empty;
             Email = user.Email ?? string.Empty;
             RoleId = user.RoleId;
+            BranchId = user.BranchId > 0 ? user.BranchId : 1;
 
             OnChange?.Invoke();
         }
@@ -34,6 +36,7 @@ namespace API.Client.Services
             FullName = string.Empty;
             Email = string.Empty;
             RoleId = 0;
+            BranchId = 1;
 
             OnChange?.Invoke();
         }

@@ -1,14 +1,13 @@
-using System;
 using DAL;
+using ShiftMaster.DAL;
+using System;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Add services to the container.
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 builder.Services.AddSwaggerGen();
 
-// הגדרת CORS שמאפשרת ל-Blazor Client לפנות ל-API
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowClient", policy =>
@@ -19,7 +18,6 @@ builder.Services.AddCors(options =>
     });
 });
 
-// שליפת מחרוזת החיבור ואתחול בסיס הנתונים עם טיפול בשגיאות חיבור
 string connStr = builder.Configuration.GetConnectionString("DefaultConnection")!;
 try
 {
@@ -34,10 +32,14 @@ catch (Exception ex)
 
 // רישום שכבת ה-DAL להזרקה (Dependency Injection)
 builder.Services.AddScoped<userDal>(sp => new userDal(connStr));
+builder.Services.AddScoped<ShiftDal>(sp => new ShiftDal(connStr));
+builder.Services.AddScoped<BranchDal>(sp => new BranchDal(connStr));
+builder.Services.AddScoped<ScheduleAssignmentDal>(sp => new ScheduleAssignmentDal(connStr));
+builder.Services.AddScoped<DepartmentDal>(sp => new DepartmentDal(connStr));
+builder.Services.AddScoped<SalaryDal>(sp => new SalaryDal(connStr));
 
 var app = builder.Build();
 
-// Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {
     app.UseSwagger();
@@ -45,10 +47,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseHttpsRedirection();
-
-// הפעלת מדיניות ה-CORS
 app.UseCors("AllowClient");
-
 app.UseAuthorization();
 app.MapControllers();
 
