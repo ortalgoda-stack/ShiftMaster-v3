@@ -1,10 +1,13 @@
 ﻿@page "/manager/shifts"
 @using System.Net.Http.Json
+@using System.Text.Json
+@using Microsoft.JSInterop
 @using API.Client.Services
 @using Model
 @inject UserSession Session
 @inject NavigationManager Navigation
 @inject HttpClient Http
+@inject IJSRuntime JS
 
 <PageTitle>ניהול ושיבוץ משמרות לפי מחלקה | ShiftMaster</PageTitle>
 
@@ -36,10 +39,18 @@
                             @(IsSingleDepartmentSelected ? $"צור משמרת ל{selectedDepartment}" : "צור משמרת חדשה")
                         </button>
 
-                        <button class="btn btn-success fw-bold px-3 py-2" @onclick="AutoScheduleWeekAsync" disabled="@(isSaving || FilteredWeekShifts.Count == 0)">
+                        <button class="btn btn-success fw-bold px-3 py-2 shadow-sm" @onclick="OpenSmartScheduleModal" disabled="@(isSaving || FilteredWeekShifts.Count == 0)">
                             <span class="material-symbols-outlined align-middle fs-5 me-1">auto_awesome</span>
-                            @(IsSingleDepartmentSelected ? $"שיבוץ אוטומטי ל{selectedDepartment}" : "שיבוץ אוטומטי לשבוע")
+                            @(IsSingleDepartmentSelected ? $"שיבוץ אוטומטי חכם ל{selectedDepartment}" : "שיבוץ אוטומטי חכם")
                         </button>
+
+                        @if (DisplayedDecisions.Count > 0)
+                        {
+                            <button class="btn btn-warning text-dark fw-bold px-3 py-2 shadow-sm" @onclick="OpenExplanationsModal">
+                                <span class="material-symbols-outlined align-middle fs-5 me-1">fact_check</span>
+                                הסברי שיבוץ (@DisplayedDecisions.Count)
+                            </button>
+                        }
 
                         <button class="btn btn-outline-info fw-bold px-3 py-2" @onclick="DuplicateCurrentWeekToNextAsync" disabled="@(isSaving || FilteredWeekShifts.Count == 0)">
                             <span class="material-symbols-outlined align-middle fs-5 me-1">content_copy</span>
@@ -53,7 +64,7 @@
                     <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
                         <span class="text-white-50 small fw-bold">
                             <span class="material-symbols-outlined align-middle fs-6 me-1 text-info">category</span>
-                            בחרי מחלקת עבודה פעילה:
+                            @(isShiftManagerRestricted ? "המחלקות שבאחריותך:" : "בחרי מחלקת עבודה פעילה:")
                         </span>
 
                         @if (IsSingleDepartmentSelected)
@@ -85,18 +96,21 @@
                             </button>
                         }
 
-                        <button type="button"
-                                class="btn @(selectedDepartment == "ALL" ? "btn-warning text-dark fw-bold" : "btn-outline-secondary text-white-50") px-3 py-2 d-flex align-items-center gap-2"
-                                @onclick='() => SelectDepartment("ALL")'>
-                            <span class="material-symbols-outlined fs-6">grid_view</span>
-                            <span>כל המחלקות (מבט על)</span>
-                        </button>
+                        @if (!isShiftManagerRestricted || availableDepartments.Count > 1)
+                        {
+                            <button type="button"
+                                    class="btn @(selectedDepartment == "ALL" ? "btn-warning text-dark fw-bold" : "btn-outline-secondary text-white-50") px-3 py-2 d-flex align-items-center gap-2"
+                                    @onclick='() => SelectDepartment("ALL")'>
+                                <span class="material-symbols-outlined fs-6">grid_view</span>
+                                <span>@(isShiftManagerRestricted ? "כל המחלקות שלי" : "כל המחלקות (מבט על)")</span>
+                            </button>
+                        }
                     </div>
 
                     @if (branchDepartments.Count == 0 && !isLoading)
                     {
                         <div class="alert alert-warning mt-3 mb-0 py-2 d-flex justify-content-between align-items-center">
-                            <span>עדיין לא הוגדרו מחלקות בסניף זה. מומלץ להגדיר מחלקות (כמו משרד, שער) כדי לפצל את השיבוצים.</span>
+                            <span>עדיין לא הוגדרו מחלקות בסניף זה (או שלא שויכו מחלקות לאחריותך).</span>
                             <a href="/departments-management" class="btn btn-sm btn-dark fw-bold">לניהול מחלקות</a>
                         </div>
                     }
@@ -117,7 +131,7 @@
                 <div class="col-lg-6">
                     <div class="sm-dark-card p-3 h-100 d-flex flex-wrap align-items-center justify-content-between gap-2">
                         <div class="d-flex align-items-center gap-2">
-                            <button class="btn btn-outline-light btn-sm" @onclick="PreviousWeek" title="שבוע קודם">
+                            <button class="btn btn-outline-light btn-sm" @onclick="PreviousWeekAsync" title="שבוע קודם">
                                 <span class="material-symbols-outlined align-middle">chevron_right</span>
                             </button>
                             <div class="text-center px-2">
@@ -128,17 +142,29 @@
                                     @(IsSingleDepartmentSelected ? $"לוח משמרות מחלקת {selectedDepartment}" : "לוח משמרות כל המחלקות")
                                 </small>
                             </div>
-                            <button class="btn btn-outline-light btn-sm" @onclick="NextWeek" title="שבוע הבא">
+                            <button class="btn btn-outline-light btn-sm" @onclick="NextWeekAsync" title="שבוע הבא">
                                 <span class="material-symbols-outlined align-middle">chevron_left</span>
                             </button>
                         </div>
 
-                        @if (!IsCurrentWeek())
-                        {
-                            <button class="btn btn-sm btn-outline-info" @onclick="GoToCurrentWeek">
-                                חזרה לשבוע הנוכחי
-                            </button>
-                        }
+                        <div class="d-flex flex-wrap gap-2">
+                            @if (DisplayedDecisions.Count > 0)
+                            {
+                                <button class="btn btn-sm @(showInlineReasons ? "btn-info text-dark fw-bold" : "btn-outline-warning")"
+                                        @onclick="() => showInlineReasons = !showInlineReasons"
+                                        title="הצג או הסתר את נימוקי השיבוץ של ה-AI בתוך כרטיסי המשמרות">
+                                    <span class="material-symbols-outlined align-middle fs-6 me-1">lightbulb</span>
+                                    @(showInlineReasons ? "הסתר נימוקים על הלוח" : "הצג נימוקים על הלוח")
+                                </button>
+                            }
+
+                            @if (!IsCurrentWeek())
+                            {
+                                <button class="btn btn-sm btn-outline-info" @onclick="GoToCurrentWeekAsync">
+                                    חזרה לשבוע הנוכחי
+                                </button>
+                            }
+                        </div>
                     </div>
                 </div>
 
@@ -238,21 +264,43 @@
                                                                     איוש: @shiftAssignments.Count / @shift.RequiredWorkers
                                                                 </div>
 
-                                                                <!-- רשימת המשובצים למשמרת -->
+                                                                <!-- רשימת המשובצים למשמרת + חיווי הסבר AI -->
                                                                 @foreach (var assign in shiftAssignments)
                                                                 {
                                                                     var emp = branchEmployees.FirstOrDefault(u => u.Id == assign.UserID);
                                                                     string empName = emp != null
                                                                         ? (string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName)
                                                                         : $"עובד #{assign.UserID}";
+                                                                    var decision = GetDecisionForAssignment(shift, emp);
 
-                                                                    <div class="d-flex justify-content-between align-items-center bg-secondary bg-opacity-25 rounded px-2 py-1 mb-1 small">
-                                                                        <span class="text-white text-truncate">@empName</span>
-                                                                        <button class="btn btn-sm text-warning p-0 border-0 ms-1"
-                                                                                title="הסר שיבוץ"
-                                                                                @onclick="() => RemoveAssignmentAsync(assign.AssignmentID)">
-                                                                            ✕
-                                                                        </button>
+                                                                    <div class="bg-secondary bg-opacity-25 rounded px-2 py-1 mb-1 small"
+                                                                         title="@(decision != null ? $"נימוק AI: {decision.Reason}" : "שובץ למחלקה")">
+                                                                        <div class="d-flex justify-content-between align-items-center">
+                                                                            <span class="text-white text-truncate">
+                                                                                @empName
+                                                                                @if (decision != null)
+                                                                                {
+                                                                                    <button type="button"
+                                                                                            class="btn btn-link p-0 ms-1 text-warning text-decoration-none align-baseline"
+                                                                                            title="לחצי להצגת נימוק השיבוץ"
+                                                                                            @onclick="() => showInlineReasons = !showInlineReasons">
+                                                                                        💡
+                                                                                    </button>
+                                                                                }
+                                                                            </span>
+                                                                            <button class="btn btn-sm text-warning p-0 border-0 ms-1"
+                                                                                    title="הסר שיבוץ"
+                                                                                    @onclick="() => RemoveAssignmentAsync(assign.AssignmentID)">
+                                                                                ✕
+                                                                            </button>
+                                                                        </div>
+
+                                                                        @if (showInlineReasons && decision != null)
+                                                                        {
+                                                                            <div class="mt-1 pt-1 border-top border-secondary text-info" style="font-size: 0.72rem; line-height: 1.3;">
+                                                                                @decision.Reason
+                                                                            </div>
+                                                                        }
                                                                     </div>
                                                                 }
 
@@ -323,7 +371,13 @@
 
                                         <div class="sm-dark-card p-2 d-flex justify-content-between align-items-center">
                                             <div>
-                                                <div class="fw-bold text-white small">@displayName</div>
+                                                <div class="fw-bold text-white small">
+                                                    @displayName
+                                                    @if (emp.RoleId == 3)
+                                                    {
+                                                        <span class="badge bg-warning text-dark ms-1" style="font-size: 0.65rem;">אחמ״ש</span>
+                                                    }
+                                                </div>
                                                 <small class="text-white-50">@emp.Username</small>
                                             </div>
                                             <span class="badge bg-info text-dark">
@@ -403,7 +457,6 @@
                         </div>
 
                         <div class="modal-body">
-                            <!-- בחירת מחלקה (ננעלת אוטומטית למחלקה הפעילה אם נבחרה כרטסת מחלקה) -->
                             <div class="mb-3">
                                 <label class="form-label fw-bold text-info">מחלקת עבודה:</label>
                                 @if (IsSingleDepartmentSelected)
@@ -478,7 +531,7 @@
                             {
                                 <div class="mt-2">
                                     <label class="form-label small text-white-50">מספר שבועות ליצירה:</label>
-                                    <input type="number" min="2" max="12" class="form-control form-control-sm bg-dark text-white border-secondary"
+                                    <input type="number" min="2" max="12" class="form-control bg-dark text-white border-secondary"
                                            @bind="weeksToRepeat" />
                                 </div>
                             }
@@ -486,9 +539,172 @@
 
                         <div class="modal-footer border-secondary">
                             <button type="button" class="btn btn-outline-light" @onclick="() => showCreateForm = false">ביטול</button>
-                            <button type="button" class="btn btn-primary fw-bold px-4" @onclick="CreateShiftAsync" disabled="@isSaving">
-                                @(isSaving ? "שומר..." : $"שמור משמרת ל{(IsSingleDepartmentSelected ? selectedDepartment : newShift.Department)}")
+                            <button type="button" class="btn btn-info text-dark fw-bold" @onclick="CreateShiftAsync" disabled="@isSaving">
+                                @(isSaving ? "שומר..." : "שמור משמרת")
                             </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        }
+
+        <!-- חלונית שיבוץ אוטומטי חכם (AI) + צפייה בהסברים גם לאחר השיבוץ -->
+        @if (showSmartModal)
+        {
+            <div class="modal fade show d-block" tabindex="-1" style="background: rgba(0, 0, 0, 0.82); z-index: 1055;">
+                <div class="modal-dialog modal-lg modal-dialog-centered modal-dialog-scrollable">
+                    <div class="modal-content bg-dark text-white border border-success shadow-lg">
+                        <div class="modal-header border-secondary bg-success bg-opacity-10">
+                            <div>
+                                <h5 class="modal-title fw-bold text-white d-flex align-items-center gap-2">
+                                    <span class="material-symbols-outlined text-success">auto_awesome</span>
+                                    <span>
+                                        @(explanationsOnlyMode
+                                            ? $"דו״ח הסברי שיבוץ (AI) — {(IsSingleDepartmentSelected ? $"מחלקת {selectedDepartment}" : "כל המחלקות")}"
+                                            : $"שיבוץ אוטומטי חכם — {(IsSingleDepartmentSelected ? $"מחלקת {selectedDepartment}" : "כל המחלקות")}")
+                                    </span>
+                                </h5>
+                                <small class="text-white-50">
+                                    שבוע: @currentWeekStart.ToString("dd/MM/yyyy") – @currentWeekStart.AddDays(6).ToString("dd/MM/yyyy")
+                                </small>
+                            </div>
+                            <button type="button" class="btn-close btn-close-white" @onclick="CloseSmartModal"></button>
+                        </div>
+
+                        <div class="modal-body">
+                            @if (!explanationsOnlyMode)
+                            {
+                                <!-- הזנת הנחיות חופשיות -->
+                                <div class="p-3 rounded border border-secondary mb-3" style="background: rgba(15, 23, 42, 0.7);">
+                                    <label class="form-label fw-bold text-info d-flex align-items-center gap-1">
+                                        <span class="material-symbols-outlined fs-5">psychology</span>
+                                        <span>הערות והנחיות מיוחדות לשיבוץ החכם (אופציונלי):</span>
+                                    </label>
+                                    <textarea class="form-control bg-dark text-white border-secondary mb-2"
+                                              rows="3"
+                                              @bind="managerNotes"
+                                              placeholder="לדוגמה: שבץ רק את מה שהגישו, את אסתר רק פעמיים השבוע, עידו לא ערב..."></textarea>
+
+                                    <div class="d-flex flex-wrap align-items-center gap-2">
+                                        <span class="text-white-50 small">דוגמאות מהירות להוספה:</span>
+                                        <button type="button" class="btn btn-sm btn-outline-info py-0 px-2"
+                                                @onclick='() => AppendQuickNote("שבץ רק את מה שהגישו")'>
+                                            + שבץ רק את מה שהגישו
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-info py-0 px-2"
+                                                @onclick='() => AppendQuickNote("את אסתר רק פעמיים השבוע")'>
+                                            + את אסתר רק פעמיים
+                                        </button>
+                                        <button type="button" class="btn btn-sm btn-outline-info py-0 px-2"
+                                                @onclick='() => AppendQuickNote("עידו לא טוב בעבודה בערב אל תשים ערב")'>
+                                            + עידו לא ערב
+                                        </button>
+                                        @if (!string.IsNullOrWhiteSpace(managerNotes))
+                                        {
+                                            <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-2"
+                                                    @onclick="() => managerNotes = string.Empty">
+                                                נקה הערות
+                                            </button>
+                                        }
+                                    </div>
+                                </div>
+
+                                <!-- סיכום מה שהמנוע בודק אוטומטית -->
+                                <div class="d-flex flex-wrap gap-2 mb-3 small">
+                                    <span class="badge bg-secondary bg-opacity-50 text-white px-2 py-1">✓ הסמכה למחלקה</span>
+                                    <span class="badge bg-secondary bg-opacity-50 text-white px-2 py-1">✓ הגשות זמינות של עובדים</span>
+                                    <span class="badge bg-secondary bg-opacity-50 text-white px-2 py-1">✓ חסימת אילוצים</span>
+                                    <span class="badge bg-secondary bg-opacity-50 text-white px-2 py-1">✓ איזון עומסים שבועי</span>
+                                    <span class="badge bg-info bg-opacity-25 text-info border border-info px-2 py-1">✓ אכיפת הערות מנהל</span>
+                                </div>
+                            }
+                            else if (!string.IsNullOrWhiteSpace(lastAppliedNotes))
+                            {
+                                <div class="alert alert-info py-2 px-3 mb-3 small">
+                                    <strong>הנחיות מנהל שהופעלו בשיבוץ זה:</strong> @lastAppliedNotes
+                                </div>
+                            }
+
+                            <!-- דו"ח החלטות ה-AI -->
+                            @if (isRunningSmartSchedule)
+                            {
+                                <div class="text-center p-4 rounded border border-success bg-success bg-opacity-10">
+                                    <div class="spinner-border text-success mb-2" role="status"></div>
+                                    <div class="fw-bold text-white">מחשב שיבוץ אופטימלי בהתאם לזמינות, אילוצים והנחיות...</div>
+                                </div>
+                            }
+                            else if (DisplayedDecisions.Count > 0 || smartScheduleResult != null)
+                            {
+                                <div class="p-3 rounded border border-success bg-success bg-opacity-10">
+                                    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                                        <h6 class="fw-bold mb-0 text-success">
+                                            <span class="material-symbols-outlined align-middle fs-5 me-1">fact_check</span>
+                                            דו״ח החלטות השיבוץ החכם
+                                        </h6>
+                                        <span class="badge bg-dark border border-info text-info">
+                                            @(string.IsNullOrWhiteSpace(smartScheduleResult?.EngineUsed) ? "ShiftMaster AI Engine" : smartScheduleResult.EngineUsed)
+                                        </span>
+                                    </div>
+
+                                    @if (!string.IsNullOrWhiteSpace(smartScheduleResult?.Message))
+                                    {
+                                        <p class="text-white small mb-3">@smartScheduleResult.Message</p>
+                                    }
+
+                                    @if (DisplayedDecisions.Count > 0)
+                                    {
+                                        <div class="table-responsive" style="max-height: 320px;">
+                                            <table class="table table-dark table-sm table-hover align-middle mb-0">
+                                                <thead>
+                                                    <tr class="text-info">
+                                                        <th>יום ותאריך</th>
+                                                        <th>מחלקה</th>
+                                                        <th>משמרת</th>
+                                                        <th>עובד שובץ</th>
+                                                        <th>נימוק ההחלטה</th>
+                                                    </tr>
+                                                </thead>
+                                                <tbody>
+                                                    @foreach (var d in DisplayedDecisions)
+                                                    {
+                                                        <tr>
+                                                            <td class="text-nowrap small">
+                                                                יום @GetHebrewDayName(d.ShiftDate.DayOfWeek) (@d.ShiftDate.ToString("dd/MM"))
+                                                            </td>
+                                                            <td><span class="badge bg-info text-dark">@d.Department</span></td>
+                                                            <td class="small">@d.ShiftType</td>
+                                                            <td class="fw-bold text-success small">@d.UserName</td>
+                                                            <td class="text-white-50 small">@d.Reason</td>
+                                                        </tr>
+                                                    }
+                                                </tbody>
+                                            </table>
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <div class="modal-footer border-secondary justify-content-between">
+                            <button type="button" class="btn btn-outline-light" @onclick="CloseSmartModal">
+                                @(DisplayedDecisions.Count > 0 ? "סגור וצפה בלוח המעודכן" : "ביטול")
+                            </button>
+
+                            <div class="d-flex gap-2">
+                                @if (explanationsOnlyMode)
+                                {
+                                    <button type="button" class="btn btn-outline-info" @onclick="() => explanationsOnlyMode = false">
+                                        ערוך הנחיות והרץ מחדש
+                                    </button>
+                                }
+                                else
+                                {
+                                    <button type="button" class="btn btn-success fw-bold px-4" @onclick="RunSmartAutoScheduleAsync" disabled="@isRunningSmartSchedule">
+                                        <span class="material-symbols-outlined align-middle fs-5 me-1">auto_awesome</span>
+                                        @(isRunningSmartSchedule ? "משבץ כעת..." : (DisplayedDecisions.Count > 0 ? "הרץ השלמה נוספת" : "הפעל שיבוץ אוטומטי חכם"))
+                                    </button>
+                                }
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -503,8 +719,20 @@
     private bool isSaving = false;
     private bool showCreateForm = false;
     private bool isError = false;
-    private bool isInitialLoad = true;
     private string? feedbackMessage;
+
+    // מצב חלון השיבוץ החכם וההסברים
+    private bool showSmartModal = false;
+    private bool explanationsOnlyMode = false;
+    private bool showInlineReasons = false;
+    private bool isRunningSmartSchedule = false;
+    private string managerNotes = string.Empty;
+    private string lastAppliedNotes = string.Empty;
+    private AutoScheduleClientResponse? smartScheduleResult;
+
+    // הרשאות מחלקה למנהל משמרת
+    private bool isShiftManagerRestricted = false;
+    private HashSet<int> managerAllowedDeptIds = new();
 
     private string currentBranchName = "מקום העבודה שלי";
     private DateTime currentWeekStart;
@@ -526,12 +754,40 @@
     private bool repeatForNextWeeks = false;
     private int weeksToRepeat = 4;
 
-    private bool IsSingleDepartmentSelected => !string.IsNullOrWhiteSpace(selectedDepartment) && selectedDepartment != "ALL";
+    private bool IsSingleDepartmentSelected =>
+        !string.IsNullOrWhiteSpace(selectedDepartment) && selectedDepartment != "ALL";
 
     private List<Shift> FilteredWeekShifts => allBranchShifts
         .Where(s => s.ShiftDate.Date >= currentWeekStart.Date && s.ShiftDate.Date <= currentWeekStart.AddDays(6).Date)
         .Where(s => selectedDepartment == "ALL" || s.Department == selectedDepartment)
         .ToList();
+
+    private List<AiDecisionItemDto> DisplayedDecisions
+    {
+        get
+        {
+            if (smartScheduleResult?.Decisions != null && smartScheduleResult.Decisions.Count > 0)
+            {
+                if (!IsSingleDepartmentSelected)
+                    return smartScheduleResult.Decisions;
+
+                var deptMatches = smartScheduleResult.Decisions
+                    .Where(d => d.Department.Equals(selectedDepartment, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+
+                if (deptMatches.Count > 0)
+                    return deptMatches;
+            }
+
+            return BuildLiveFallbackDecisions();
+        }
+    }
+
+    private int WeekAssignedCount => FilteredWeekShifts
+        .Sum(s => allAssignments.Count(a => a.ShiftID == s.Id));
+
+    private int UnderstaffedShiftsCount => FilteredWeekShifts
+        .Count(s => allAssignments.Count(a => a.ShiftID == s.Id) < s.RequiredWorkers);
 
     private List<User> SelectedDepartmentQualifiedEmployees
     {
@@ -552,18 +808,19 @@
         }
     }
 
-    private int WeekAssignedCount => FilteredWeekShifts
-        .Sum(s => allAssignments.Count(a => a.ShiftID == s.Id));
-
-    private int UnderstaffedShiftsCount => FilteredWeekShifts
-        .Count(s => allAssignments.Count(a => a.ShiftID == s.Id) < s.RequiredWorkers);
-
-    private List<ConstraintItemDto> FilteredWeekConstraints => allConstraints
-        .Where(c => c.ConstraintDate.Date >= currentWeekStart.Date && c.ConstraintDate.Date <= currentWeekStart.AddDays(6).Date)
-        .Where(c => SelectedDepartmentQualifiedEmployees.Any(e => e.Id == c.UserId))
-        .OrderBy(c => c.ConstraintDate)
-        .ThenBy(c => c.UserName)
-        .ToList();
+    private List<ConstraintItemDto> FilteredWeekConstraints
+    {
+        get
+        {
+            var relevantUserIds = SelectedDepartmentQualifiedEmployees.Select(e => e.Id).ToHashSet();
+            return allConstraints
+                .Where(c => c.ConstraintDate.Date >= currentWeekStart.Date && c.ConstraintDate.Date <= currentWeekStart.AddDays(6).Date)
+                .Where(c => relevantUserIds.Contains(c.UserId))
+                .OrderBy(c => c.ConstraintDate)
+                .ThenBy(c => c.UserName)
+                .ToList();
+        }
+    }
 
     private int PendingConstraintsCount => FilteredWeekConstraints
         .Count(c => c.Status.Equals("Pending", StringComparison.OrdinalIgnoreCase));
@@ -587,10 +844,144 @@
         await LoadDataAsync();
     }
 
-    private void SelectDepartment(string deptName)
+    protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        selectedDepartment = deptName;
-        feedbackMessage = null;
+        if (firstRender && isAuthorized)
+        {
+            await LoadSavedReportForCurrentWeekAsync();
+            StateHasChanged();
+        }
+    }
+
+    private string GetReportStorageKey()
+    {
+        int myBranchId = Session.BranchId > 0 ? Session.BranchId : 1;
+        return $"shiftmaster_ai_report_{myBranchId}_{currentWeekStart:yyyyMMdd}";
+    }
+
+    private async Task SaveReportForCurrentWeekAsync()
+    {
+        try
+        {
+            var bundle = new SavedReportBundle
+            {
+                Result = smartScheduleResult,
+                AppliedNotes = lastAppliedNotes
+            };
+            string json = JsonSerializer.Serialize(bundle);
+            await JS.InvokeVoidAsync("localStorage.setItem", GetReportStorageKey(), json);
+        }
+        catch
+        {
+        }
+    }
+
+    private async Task LoadSavedReportForCurrentWeekAsync()
+    {
+        try
+        {
+            string? json = await JS.InvokeAsync<string?>("localStorage.getItem", GetReportStorageKey());
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                var bundle = JsonSerializer.Deserialize<SavedReportBundle>(json);
+                smartScheduleResult = bundle?.Result;
+                lastAppliedNotes = bundle?.AppliedNotes ?? string.Empty;
+            }
+            else
+            {
+                smartScheduleResult = null;
+                lastAppliedNotes = string.Empty;
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private List<AiDecisionItemDto> BuildLiveFallbackDecisions()
+    {
+        var list = new List<AiDecisionItemDto>();
+        if (FilteredWeekShifts.Count == 0 || allAssignments.Count == 0)
+            return list;
+
+        var weekShiftIds = FilteredWeekShifts.Select(s => s.Id).ToHashSet();
+
+        foreach (var shift in FilteredWeekShifts.OrderBy(s => s.ShiftDate).ThenBy(s => s.StartTime))
+        {
+            var shiftAssigns = allAssignments.Where(a => a.ShiftID == shift.Id).ToList();
+            foreach (var assign in shiftAssigns)
+            {
+                var emp = branchEmployees.FirstOrDefault(u => u.Id == assign.UserID);
+                if (emp == null) continue;
+
+                string empName = string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName;
+                string dept = string.IsNullOrWhiteSpace(shift.Department) ? "כללי" : shift.Department;
+
+                bool submittedAvail = allAvailabilities.Any(av =>
+                    av.UserId == emp.Id &&
+                    av.AvailableDate.Date == shift.ShiftDate.Date &&
+                    av.ShiftType.Trim().Equals(shift.ShiftType.Trim(), StringComparison.OrdinalIgnoreCase) &&
+                    av.IsAvailable);
+
+                int empWeekShifts = allAssignments.Count(a => a.UserID == emp.Id && weekShiftIds.Contains(a.ShiftID));
+                string notesTag = !string.IsNullOrWhiteSpace(lastAppliedNotes) ? " ועומד/ת בהנחיות המנהל" : "";
+
+                string reason = submittedAvail
+                    ? $"הגיש/ה זמינות למשמרת {shift.ShiftType}, מוסמך/ת למחלקת {dept}, איזון עומסים ({empWeekShifts} משמרות השבוע){notesTag}"
+                    : $"מוסמך/ת למחלקת {dept}, פנוי/ה מאילוצים, איזון עומסים ({empWeekShifts} משמרות השבוע){notesTag}";
+
+                list.Add(new AiDecisionItemDto
+                {
+                    UserName = empName,
+                    ShiftDate = shift.ShiftDate.Date,
+                    ShiftType = shift.ShiftType,
+                    Department = dept,
+                    Reason = reason
+                });
+            }
+        }
+
+        return list;
+    }
+
+    private AiDecisionItemDto? GetDecisionForAssignment(Shift shift, User? emp)
+    {
+        if (emp == null)
+            return null;
+
+        if (smartScheduleResult?.Decisions != null && smartScheduleResult.Decisions.Count > 0)
+        {
+            var savedMatch = smartScheduleResult.Decisions.FirstOrDefault(d =>
+                d.ShiftDate.Date == shift.ShiftDate.Date &&
+                d.ShiftType.Equals(shift.ShiftType, StringComparison.OrdinalIgnoreCase) &&
+                (string.IsNullOrWhiteSpace(shift.Department) || d.Department.Equals(shift.Department, StringComparison.OrdinalIgnoreCase)) &&
+                (d.UserName.Equals(emp.FullName, StringComparison.OrdinalIgnoreCase) ||
+                 d.UserName.Equals(emp.Username, StringComparison.OrdinalIgnoreCase)));
+
+            if (savedMatch != null)
+                return savedMatch;
+        }
+
+        bool submittedAvail = allAvailabilities.Any(av =>
+            av.UserId == emp.Id &&
+            av.AvailableDate.Date == shift.ShiftDate.Date &&
+            av.ShiftType.Trim().Equals(shift.ShiftType.Trim(), StringComparison.OrdinalIgnoreCase) &&
+            av.IsAvailable);
+
+        var weekShiftIds = FilteredWeekShifts.Select(s => s.Id).ToHashSet();
+        int empWeekShifts = allAssignments.Count(a => a.UserID == emp.Id && weekShiftIds.Contains(a.ShiftID));
+        string dept = string.IsNullOrWhiteSpace(shift.Department) ? "כללי" : shift.Department;
+
+        return new AiDecisionItemDto
+        {
+            UserName = string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName,
+            ShiftDate = shift.ShiftDate.Date,
+            ShiftType = shift.ShiftType,
+            Department = dept,
+            Reason = submittedAvail
+                ? $"הגיש/ה זמינות למשמרת {shift.ShiftType}, מוסמך/ת למחלקה ({empWeekShifts} משמרות השבוע)"
+                : $"מוסמך/ת למחלקת {dept}, פנוי/ה מאילוצים ({empWeekShifts} משמרות השבוע)"
+        };
     }
 
     private async Task LoadDataAsync()
@@ -607,13 +998,43 @@
                 currentBranchName = myBranch.Name;
             }
 
-            branchDepartments = await Http.GetFromJsonAsync<List<Department>>($"api/Department/branch/{myBranchId}") ?? new();
+            var allDepts = await Http.GetFromJsonAsync<List<Department>>($"api/Department/branch/{myBranchId}") ?? new();
+            var users = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
+
+            var currentUser = users.FirstOrDefault(u => u.Id == Session.UserId);
+            if (Session.RoleId == 3 && currentUser?.AllowedDepartmentIds != null && currentUser.AllowedDepartmentIds.Count > 0)
+            {
+                isShiftManagerRestricted = true;
+                managerAllowedDeptIds = currentUser.AllowedDepartmentIds.ToHashSet();
+                branchDepartments = allDepts.Where(d => managerAllowedDeptIds.Contains(d.Id)).ToList();
+            }
+            else
+            {
+                isShiftManagerRestricted = false;
+                branchDepartments = allDepts;
+            }
 
             var shifts = await Http.GetFromJsonAsync<List<Shift>>("api/Shift") ?? new();
-            allBranchShifts = shifts.Where(s => s.BranchId == myBranchId).ToList();
+            var branchShifts = shifts.Where(s => s.BranchId == myBranchId).ToList();
 
-            var users = await Http.GetFromJsonAsync<List<User>>("api/user") ?? new();
-            branchEmployees = users.Where(u => u.BranchId == myBranchId && u.IsActive).ToList();
+            if (isShiftManagerRestricted)
+            {
+                var allowedNames = branchDepartments
+                    .Select(d => d.Name.Trim())
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                allBranchShifts = branchShifts
+                    .Where(s => !string.IsNullOrWhiteSpace(s.Department) && allowedNames.Contains(s.Department.Trim()))
+                    .ToList();
+            }
+            else
+            {
+                allBranchShifts = branchShifts;
+            }
+
+            branchEmployees = users
+                .Where(u => u.BranchId == myBranchId && u.IsActive && (u.RoleId == 2 || u.RoleId == 3))
+                .ToList();
 
             allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
 
@@ -642,11 +1063,16 @@
                 .OrderBy(d => d)
                 .ToList();
 
-            // בטעינה ראשונה: בוחר אוטומטית את המחלקה הראשונה כדי לעבוד מיד בצורה ממוקדת
-            if (isInitialLoad && availableDepartments.Count > 0)
+            if (isShiftManagerRestricted && availableDepartments.Count > 0)
             {
-                selectedDepartment = availableDepartments[0];
-                isInitialLoad = false;
+                if (selectedDepartment != "ALL" && !availableDepartments.Contains(selectedDepartment))
+                {
+                    selectedDepartment = availableDepartments[0];
+                }
+                else if (availableDepartments.Count == 1)
+                {
+                    selectedDepartment = availableDepartments[0];
+                }
             }
         }
         catch (Exception ex)
@@ -657,6 +1083,122 @@
         finally
         {
             isLoading = false;
+        }
+    }
+
+    private void SelectDepartment(string deptName)
+    {
+        selectedDepartment = deptName;
+    }
+
+    private void OpenSmartScheduleModal()
+    {
+        explanationsOnlyMode = false;
+        showSmartModal = true;
+    }
+
+    private void OpenExplanationsModal()
+    {
+        var currentDisplayed = DisplayedDecisions;
+        if (smartScheduleResult == null || smartScheduleResult.Decisions == null || smartScheduleResult.Decisions.Count == 0)
+        {
+            smartScheduleResult = new AutoScheduleClientResponse
+            {
+                Success = true,
+                EngineUsed = "ShiftMaster AI Engine",
+                Message = $"פירוט נימוקי השיבוץ עבור {currentDisplayed.Count} תקנים מאוישים בשבוע זה:",
+                AssignedCount = currentDisplayed.Count,
+                Decisions = currentDisplayed
+            };
+        }
+        explanationsOnlyMode = true;
+        showSmartModal = true;
+    }
+
+    private void CloseSmartModal()
+    {
+        showSmartModal = false;
+        StateHasChanged();
+    }
+
+    private void AppendQuickNote(string note)
+    {
+        if (string.IsNullOrWhiteSpace(managerNotes))
+        {
+            managerNotes = note;
+        }
+        else if (!managerNotes.Contains(note))
+        {
+            managerNotes = managerNotes.TrimEnd() + ", " + note;
+        }
+    }
+
+    private async Task RunSmartAutoScheduleAsync()
+    {
+        isRunningSmartSchedule = true;
+        isSaving = true;
+
+        try
+        {
+            int myBranchId = Session.BranchId > 0 ? Session.BranchId : 1;
+
+            List<string> targetDepartments = IsSingleDepartmentSelected
+                ? new List<string> { selectedDepartment }
+                : availableDepartments.ToList();
+
+            var requestPayload = new AutoScheduleClientRequest
+            {
+                BranchId = myBranchId,
+                WeekStartDate = currentWeekStart.Date,
+                AllowedDepartments = targetDepartments,
+                ManagerNotes = managerNotes
+            };
+
+            var response = await Http.PostAsJsonAsync("api/ScheduleAssignment/auto-schedule", requestPayload);
+            if (response.IsSuccessStatusCode)
+            {
+                var newResult = await response.Content.ReadFromJsonAsync<AutoScheduleClientResponse>();
+                if (newResult != null)
+                {
+                    if (smartScheduleResult?.Decisions != null && smartScheduleResult.Decisions.Count > 0 && newResult.Decisions.Count > 0)
+                    {
+                        var merged = smartScheduleResult.Decisions.ToList();
+                        merged.AddRange(newResult.Decisions);
+                        newResult.Decisions = merged;
+                    }
+                    else if ((newResult.Decisions == null || newResult.Decisions.Count == 0) && smartScheduleResult?.Decisions != null)
+                    {
+                        newResult.Decisions = smartScheduleResult.Decisions;
+                    }
+
+                    smartScheduleResult = newResult;
+                    lastAppliedNotes = managerNotes;
+                    await SaveReportForCurrentWeekAsync();
+                }
+
+                allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
+
+                if (smartScheduleResult != null && smartScheduleResult.AssignedCount > 0)
+                {
+                    isError = false;
+                    feedbackMessage = smartScheduleResult.Message;
+                }
+            }
+            else
+            {
+                isError = true;
+                feedbackMessage = "אירעה שגיאה בהפעלת השיבוץ האוטומטי החכם.";
+            }
+        }
+        catch (Exception ex)
+        {
+            isError = true;
+            feedbackMessage = $"שגיאה בשיבוץ האוטומטי: {ex.Message}";
+        }
+        finally
+        {
+            isRunningSmartSchedule = false;
+            isSaving = false;
         }
     }
 
@@ -676,6 +1218,8 @@
         foreach (var emp in qualifiedEmployees)
         {
             string baseName = string.IsNullOrWhiteSpace(emp.FullName) ? emp.Username : emp.FullName;
+            if (emp.RoleId == 3)
+                baseName += " (אחמ״ש)";
 
             var constraint = allConstraints.FirstOrDefault(c =>
                 c.UserId == emp.Id && c.ConstraintDate.Date == shift.ShiftDate.Date);
@@ -750,7 +1294,7 @@
             if (response.IsSuccessStatusCode)
             {
                 isError = false;
-                feedbackMessage = $"העובד שובץ למשמרת במחלקת {shift.Department} בהצלחה!";
+                feedbackMessage = "העובד שובץ למשמרת בהצלחה!";
                 allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
             }
             else
@@ -770,11 +1314,28 @@
     {
         try
         {
+            var removedAssign = allAssignments.FirstOrDefault(a => a.AssignmentID == assignmentId);
             var response = await Http.DeleteAsync($"api/ScheduleAssignment/{assignmentId}");
             if (response.IsSuccessStatusCode)
             {
                 isError = false;
                 feedbackMessage = "השיבוץ הוסר מהמשמרת.";
+
+                if (removedAssign != null && smartScheduleResult?.Decisions != null)
+                {
+                    var shift = allBranchShifts.FirstOrDefault(s => s.Id == removedAssign.ShiftID);
+                    var emp = branchEmployees.FirstOrDefault(u => u.Id == removedAssign.UserID);
+                    if (shift != null && emp != null)
+                    {
+                        smartScheduleResult.Decisions.RemoveAll(d =>
+                            d.ShiftDate.Date == shift.ShiftDate.Date &&
+                            d.ShiftType.Equals(shift.ShiftType, StringComparison.OrdinalIgnoreCase) &&
+                            (d.UserName.Equals(emp.FullName, StringComparison.OrdinalIgnoreCase) ||
+                             d.UserName.Equals(emp.Username, StringComparison.OrdinalIgnoreCase)));
+                        await SaveReportForCurrentWeekAsync();
+                    }
+                }
+
                 allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
             }
         }
@@ -811,106 +1372,17 @@
         }
     }
 
-    // שיבוץ אוטומטי ממוקד למחלקה שנבחרה (תוך מניעת שיבוץ כפול של עובד באותו יום גם במחלקות אחרות)
-    private async Task AutoScheduleWeekAsync()
-    {
-        isSaving = true;
-        feedbackMessage = null;
-
-        try
-        {
-            int newAssignmentsCount = 0;
-            var allWeekShiftIds = allBranchShifts
-                .Where(s => s.ShiftDate.Date >= currentWeekStart.Date && s.ShiftDate.Date <= currentWeekStart.AddDays(6).Date)
-                .Select(s => s.Id)
-                .ToHashSet();
-
-            var weeklyLoad = branchEmployees.ToDictionary(
-                e => e.Id,
-                e => allAssignments.Count(a => a.UserID == e.Id && allWeekShiftIds.Contains(a.ShiftID))
-            );
-
-            var orderedShifts = FilteredWeekShifts
-                .OrderBy(s => s.ShiftDate)
-                .ThenBy(s => s.StartTime)
-                .ToList();
-
-            foreach (var shift in orderedShifts)
-            {
-                var currentShiftAssignments = allAssignments.Where(a => a.ShiftID == shift.Id).ToList();
-                int missingSlots = shift.RequiredWorkers - currentShiftAssignments.Count;
-                if (missingSlots <= 0)
-                    continue;
-
-                var sameDayShiftIds = allBranchShifts
-                    .Where(s => s.ShiftDate.Date == shift.ShiftDate.Date)
-                    .Select(s => s.Id)
-                    .ToHashSet();
-
-                var alreadyWorkingToday = allAssignments
-                    .Where(a => sameDayShiftIds.Contains(a.ShiftID))
-                    .Select(a => a.UserID)
-                    .ToHashSet();
-
-                var eligible = GetShiftCandidates(shift, currentShiftAssignments)
-                    .Where(c => !c.IsBlocked && !c.IsPendingConstraint)
-                    .Where(c => !alreadyWorkingToday.Contains(c.Employee.Id))
-                    .OrderByDescending(c => c.IsPreferredAvailable)
-                    .ThenBy(c => weeklyLoad.GetValueOrDefault(c.Employee.Id, 0))
-                    .Take(missingSlots)
-                    .ToList();
-
-                foreach (var chosen in eligible)
-                {
-                    var assignment = new ScheduleAssignment
-                    {
-                        UserID = chosen.Employee.Id,
-                        ShiftID = shift.Id,
-                        AssignmentDate = shift.ShiftDate,
-                        Status = "Approved"
-                    };
-
-                    var response = await Http.PostAsJsonAsync("api/ScheduleAssignment", assignment);
-                    if (response.IsSuccessStatusCode)
-                    {
-                        newAssignmentsCount++;
-                        weeklyLoad[chosen.Employee.Id] = weeklyLoad.GetValueOrDefault(chosen.Employee.Id, 0) + 1;
-                        alreadyWorkingToday.Add(chosen.Employee.Id);
-                        allAssignments.Add(assignment);
-                    }
-                }
-            }
-
-            allAssignments = await Http.GetFromJsonAsync<List<ScheduleAssignment>>("api/ScheduleAssignment") ?? new();
-
-            if (newAssignmentsCount > 0)
-            {
-                isError = false;
-                string targetLabel = IsSingleDepartmentSelected ? $"במחלקת {selectedDepartment}" : "בכל המחלקות";
-                feedbackMessage = $"השיבוץ האוטומטי הושלם! שובצו {newAssignmentsCount} תקנים {targetLabel} לפי הסמכה, זמינות והוגנות.";
-            }
-            else
-            {
-                isError = true;
-                feedbackMessage = "לא נמצאו עובדים מוסמכים ופנויים נוספים לשיבוץ אוטומטי במחלקה זו.";
-            }
-        }
-        catch (Exception ex)
-        {
-            isError = true;
-            feedbackMessage = $"שגיאה בשיבוץ האוטומטי: {ex.Message}";
-        }
-        finally
-        {
-            isSaving = false;
-        }
-    }
-
     private void OpenCreateModal()
     {
-        string defaultDept = IsSingleDepartmentSelected
-            ? selectedDepartment
-            : (availableDepartments.Count > 0 ? availableDepartments[0] : string.Empty);
+        string defaultDept = string.Empty;
+        if (IsSingleDepartmentSelected)
+        {
+            defaultDept = selectedDepartment;
+        }
+        else if (availableDepartments.Count > 0)
+        {
+            defaultDept = availableDepartments[0];
+        }
 
         newShift = new Shift
         {
@@ -919,7 +1391,7 @@
             Department = defaultDept,
             RequiredWorkers = 2
         };
-        newShiftDate = currentWeekStart.Date >= DateTime.Today ? currentWeekStart.Date : DateTime.Today;
+        newShiftDate = currentWeekStart.Date;
         newStartTimeStr = "08:00";
         newEndTimeStr = "16:00";
         repeatForNextWeeks = false;
@@ -933,20 +1405,15 @@
         newShiftDate = date;
         newShift.ShiftType = shiftType;
 
-        if (shiftType == "צהריים")
+        if (shiftType == "ערב")
         {
-            newStartTimeStr = "12:00";
-            newEndTimeStr = "20:00";
-        }
-        else if (shiftType == "ערב")
-        {
-            newStartTimeStr = "16:00";
-            newEndTimeStr = "00:00";
+            newStartTimeStr = "15:00";
+            newEndTimeStr = "22:00";
         }
         else if (shiftType == "לילה")
         {
-            newStartTimeStr = "00:00";
-            newEndTimeStr = "08:00";
+            newStartTimeStr = "22:00";
+            newEndTimeStr = "07:00";
         }
     }
 
@@ -959,7 +1426,7 @@
             newShift.Department = selectedDepartment;
         }
 
-        if (availableDepartments.Count > 0 && string.IsNullOrWhiteSpace(newShift.Department))
+        if (branchDepartments.Count > 0 && string.IsNullOrWhiteSpace(newShift.Department))
         {
             isError = true;
             feedbackMessage = "חובה לבחור מחלקה למשמרת לפני השמירה.";
@@ -1012,15 +1479,15 @@
             {
                 isError = false;
                 feedbackMessage = totalWeeks > 1
-                    ? $"נוצרו בהצלחה {createdCount} משמרות קבועות עבור מחלקת {dept}!"
-                    : $"המשמרת עבור מחלקת {dept} נוצרה ונשמרה בהצלחה!";
+                    ? $"נוצרו ונשמרו בהצלחה {createdCount} משמרות קבועות עבור השבועות הקרובים!"
+                    : "המשמרת נוצרה ונשמרה בהצלחה בלוח העבודה!";
                 showCreateForm = false;
                 await LoadDataAsync();
             }
             else
             {
                 isError = true;
-                feedbackMessage = $"משמרת {newShift.ShiftType} במחלקת {dept} כבר קיימת בתאריכים שנבחרו.";
+                feedbackMessage = "המשמרת כבר קיימת בתאריכים שנבחרו או שלא ניתן היה לשמור.";
             }
         }
         catch (Exception ex)
@@ -1076,17 +1543,17 @@
 
             await LoadDataAsync();
             currentWeekStart = currentWeekStart.AddDays(7);
+            await LoadSavedReportForCurrentWeekAsync();
 
-            string targetLabel = IsSingleDepartmentSelected ? $"במחלקת {selectedDepartment}" : "בכל המחלקות";
             if (copiedCount > 0)
             {
                 isError = false;
-                feedbackMessage = $"שוכפלו בהצלחה {copiedCount} משמרות {targetLabel} לשבוע הבא ({currentWeekStart:dd/MM} – {currentWeekStart.AddDays(6):dd/MM})!";
+                feedbackMessage = $"שוכפלו בהצלחה {copiedCount} משמרות לשבוע הבא ({currentWeekStart:dd/MM} – {currentWeekStart.AddDays(6):dd/MM})!";
             }
             else
             {
                 isError = false;
-                feedbackMessage = $"כל המשמרות {targetLabel} של שבוע זה כבר קיימות בשבוע הבא.";
+                feedbackMessage = "כל המשמרות של שבוע זה כבר קיימות בשבוע הבא.";
             }
         }
         catch (Exception ex)
@@ -1125,9 +1592,24 @@
         return date.AddDays(-1 * diff).Date;
     }
 
-    private void PreviousWeek() => currentWeekStart = currentWeekStart.AddDays(-7);
-    private void NextWeek() => currentWeekStart = currentWeekStart.AddDays(7);
-    private void GoToCurrentWeek() => currentWeekStart = GetStartOfWeek(DateTime.Today);
+    private async Task PreviousWeekAsync()
+    {
+        currentWeekStart = currentWeekStart.AddDays(-7);
+        await LoadSavedReportForCurrentWeekAsync();
+    }
+
+    private async Task NextWeekAsync()
+    {
+        currentWeekStart = currentWeekStart.AddDays(7);
+        await LoadSavedReportForCurrentWeekAsync();
+    }
+
+    private async Task GoToCurrentWeekAsync()
+    {
+        currentWeekStart = GetStartOfWeek(DateTime.Today);
+        await LoadSavedReportForCurrentWeekAsync();
+    }
+
     private bool IsCurrentWeek() => currentWeekStart.Date == GetStartOfWeek(DateTime.Today);
 
     private string GetHebrewDayName(DayOfWeek day) => day switch
@@ -1150,6 +1632,39 @@
         "לילה" => "bedtime",
         _ => "shield"
     };
+
+    private class SavedReportBundle
+    {
+        public AutoScheduleClientResponse? Result { get; set; }
+        public string? AppliedNotes { get; set; }
+    }
+
+    private class AutoScheduleClientRequest
+    {
+        public int BranchId { get; set; }
+        public DateTime WeekStartDate { get; set; }
+        public List<string> AllowedDepartments { get; set; } = new();
+        public string? ManagerNotes { get; set; }
+    }
+
+    private class AutoScheduleClientResponse
+    {
+        public bool Success { get; set; }
+        public string EngineUsed { get; set; } = string.Empty;
+        public string Message { get; set; } = string.Empty;
+        public int AssignedCount { get; set; }
+        public int RemainingOpenSlots { get; set; }
+        public List<AiDecisionItemDto> Decisions { get; set; } = new();
+    }
+
+    private class AiDecisionItemDto
+    {
+        public string UserName { get; set; } = string.Empty;
+        public DateTime ShiftDate { get; set; }
+        public string ShiftType { get; set; } = string.Empty;
+        public string Department { get; set; } = string.Empty;
+        public string Reason { get; set; } = string.Empty;
+    }
 
     private class AvailabilityItemDto
     {
